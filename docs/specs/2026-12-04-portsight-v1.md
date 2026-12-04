@@ -11,7 +11,7 @@
 
 ## 2. 方案概述
 
-portsight：Go + Fyne 单二进制，三层结构：
+portsight：Go 单二进制，三层结构：
 
 ```
 ┌───────────┐  ┌───────────┐
@@ -26,6 +26,7 @@ portsight：Go + Fyne 单二进制，三层结构：
 - 无参数或 `portsight gui` → 窗口模式；带参数 → CLI 模式（见 ADR-0001 后果）。
 - 内核是唯一包含平台差异代码的层；两个前端不直接接触系统 API。
 - GUI 与 CLI 并行推进（共识），共享同一内核接口。
+- GUI 前端统一 go-gui（ADR-0004，2026-12-04 变更）：纯 Go、免 cgo、GPU 自绘渲染；过滤、范围、刷新等 UI 逻辑为共享纯逻辑层。
 
 ## 3. 用户故事
 
@@ -83,6 +84,7 @@ portsight：Go + Fyne 单二进制，三层结构：
 | 推进顺序 | 内核 + CLI + GUI 并行 | 共识 |
 | 项目身份 | 开源，命名 portsight | 共识 |
 | CLI 下钻 | `info <端口>` 详情卡 + `list -v` 宽表 + GUI 详情字段扩充（2026-12-04 变更） | 共识 |
+| GUI 框架 | go-gui（纯 Go、免 cgo、GPU 自绘），替代 ADR-0001 的 Fyne（ADR-0004，2026-12-04 变更） | 共识 |
 
 规格补充（综合时钉死的小默认，拆票时可调）：
 
@@ -129,6 +131,7 @@ func Terminate(targets []Occupancy, opts TerminateOptions) (TerminateReport, err
 - watch/监控模式、端口变化通知、自动更新。
 - macOS 公证与签名（v1 提供 Gatekeeper 绕过说明即可）。
 - Windows 之外平台的提权 GUI 密码框自绘（交给 pkexec / 系统对话框）。
+- 系统原生控件观感（go-gui 为 GPU 自绘渲染，接受现代自定义观感，见 ADR-0004）。
 
 ## 7. 补充说明
 

@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,31 +35,46 @@ func TestFilterEntries(t *testing.T) {
 	}
 }
 
-func TestScopeFromIndex(t *testing.T) {
-	cases := map[int]core.Scope{
-		0: core.Listen,
-		1: core.WithConnections,
-		2: core.All,
-		9: core.Listen,
+func TestScopeFromLabel(t *testing.T) {
+	cases := map[string]core.Scope{
+		"监听":    core.Listen,
+		"监听+连接": core.WithConnections,
+		"全部":    core.All,
+		"未知":    core.Listen,
 	}
-	for i, want := range cases {
-		if got := scopeFromIndex(i); got != want {
-			t.Errorf("scopeFromIndex(%d) = %v, want %v", i, got, want)
+	for label, want := range cases {
+		if got := scopeFromLabel(label); got != want {
+			t.Errorf("scopeFromLabel(%q) = %v, want %v", label, got, want)
 		}
 	}
 }
 
-func TestIntervalFromIndex(t *testing.T) {
-	cases := map[int]time.Duration{
-		0: 0,
-		1: 2 * time.Second,
-		2: 5 * time.Second,
-		3: 10 * time.Second,
-		7: 0,
+func TestIntervalFromLabel(t *testing.T) {
+	cases := map[string]time.Duration{
+		"手动":     0,
+		"每 2 秒":  2 * time.Second,
+		"每 5 秒":  5 * time.Second,
+		"每 10 秒": 10 * time.Second,
+		"未知":     0,
 	}
-	for i, want := range cases {
-		if got := intervalFromIndex(i); got != want {
-			t.Errorf("intervalFromIndex(%d) = %v, want %v", i, got, want)
+	for label, want := range cases {
+		if got := intervalFromLabel(label); got != want {
+			t.Errorf("intervalFromLabel(%q) = %v, want %v", label, got, want)
 		}
+	}
+}
+
+func TestStatusText(t *testing.T) {
+	if s := statusText(0, 0, false, nil); s != "无占用" {
+		t.Errorf("empty: %q", s)
+	}
+	if s := statusText(3, 1, false, nil); !strings.Contains(s, "共 3") || !strings.Contains(s, "显示 1") {
+		t.Errorf("count: %q", s)
+	}
+	if s := statusText(3, 3, true, nil); s != "加载中…" {
+		t.Errorf("loading: %q", s)
+	}
+	if s := statusText(0, 0, false, errors.New("boom")); !strings.Contains(s, "查询失败") {
+		t.Errorf("error: %q", s)
 	}
 }

@@ -12,7 +12,13 @@ import (
 var version = "dev"
 
 func main() {
-	os.Exit(run(os.Args[1:]))
+	args := os.Args[1:]
+	mode, _ := app.DecideMode(args)
+	if mode == app.ModeGUI {
+		os.Exit(gui.Run(version))
+	}
+	fixConsole()
+	os.Exit(run(args))
 }
 
 func run(args []string) int {

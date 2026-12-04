@@ -1,11 +1,17 @@
 package gui
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	"portsight/internal/core"
+)
+
+var (
+	scopeLabels    = []string{"监听", "监听+连接", "全部"}
+	intervalLabels = []string{"手动", "每 2 秒", "每 5 秒", "每 10 秒"}
 )
 
 // filterEntries 按查询串过滤：匹配端口、进程名、PID（大小写不敏感的子串匹配）。
@@ -25,28 +31,42 @@ func filterEntries(entries []core.Occupancy, query string) []core.Occupancy {
 	return out
 }
 
-// scopeFromIndex 三档过滤器：监听 / 监听+连接 / 全部。
-func scopeFromIndex(i int) core.Scope {
-	switch i {
-	case 1:
+// scopeFromLabel 三档过滤器标签映射。
+func scopeFromLabel(s string) core.Scope {
+	switch s {
+	case scopeLabels[1]:
 		return core.WithConnections
-	case 2:
+	case scopeLabels[2]:
 		return core.All
 	default:
 		return core.Listen
 	}
 }
 
-// intervalFromIndex 刷新间隔：手动 / 2s / 5s / 10s，0 表示仅手动。
-func intervalFromIndex(i int) time.Duration {
-	switch i {
-	case 1:
+// intervalFromLabel 刷新间隔标签映射，0 表示仅手动。
+func intervalFromLabel(s string) time.Duration {
+	switch s {
+	case intervalLabels[1]:
 		return 2 * time.Second
-	case 2:
+	case intervalLabels[2]:
 		return 5 * time.Second
-	case 3:
+	case intervalLabels[3]:
 		return 10 * time.Second
 	default:
 		return 0
+	}
+}
+
+// statusText 状态栏三态文案：空态/加载/出错/计数。
+func statusText(total, shown int, loading bool, err error) string {
+	switch {
+	case loading:
+		return "加载中…"
+	case err != nil:
+		return fmt.Sprintf("查询失败: %v", err)
+	case total == 0:
+		return "无占用"
+	default:
+		return fmt.Sprintf("共 %d 个占用，显示 %d 个", total, shown)
 	}
 }
