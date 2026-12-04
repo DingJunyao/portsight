@@ -1,4 +1,5 @@
-portsight
-portsight.exe
+/portsight
+/portsight.exe
 *.test
 bin/
+*.png
