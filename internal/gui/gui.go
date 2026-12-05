@@ -25,7 +25,9 @@ func Run(version string) int {
 			cfg.TextStyleDef.Family = "Microsoft YaHei UI"
 			t = guilib.ThemeMaker(cfg)
 		}
-		guilib.SetTheme(t)
+		// WithPadding(false)：切掉主题给容器默认加的 12px 内边距，
+		// 行高收紧（否则每个 Row 都会被 padding 撑到 ~42px）
+		guilib.SetTheme(t.WithPadding(false))
 	}
 	w := guilib.NewWindow(guilib.WindowCfg{
 		State:  &uiState{scope: scopeLabels[0], interval: intervalLabels[0]},
@@ -141,17 +143,37 @@ func mainView(w *guilib.Window) guilib.View {
 	s.mu.Unlock()
 
 	filtered := filterEntries(all, query)
+
+	// 列宽按权重分配（端口/协议/PID 窄，进程名/用户/监听地址宽）：
+	// go-gui 无逐列宽度 API，列宽 = Value 文本测量宽，用尾随空格把每列撑到目标宽。
+	// 目标总宽留出页面内边距、纵向滚动条与舍入余量，保证不出横向滚动条。
+	ww, _ := w.WindowSize()
+	targetTotal := float32(ww) - 150
+	if targetTotal < 400 {
+		targetTotal = 400
+	}
+	weights := []float32{0.10, 0.10, 0.26, 0.10, 0.26, 0.18}
+	targets := make([]float32, len(weights))
+	for i, wt := range weights {
+		targets[i] = targetTotal * wt
+	}
+	headers := []string{"端口", "协议", "进程名", "PID", "用户", "监听地址"}
 	data := make([][]string, 0, len(filtered)+1)
-	data = append(data, []string{"端口", "协议", "进程名", "PID", "用户", "监听地址"})
+	data = append(data, headers)
 	for _, o := range filtered {
-		data = append(data, []string{
+		raw := []string{
 			strconv.Itoa(int(o.Port)),
 			string(o.Protocol),
 			o.ProcessName,
 			strconv.Itoa(int(o.PID)),
 			o.User,
 			o.Addr,
-		})
+		}
+		row := make([]string, len(raw))
+		for j, c := range raw {
+			row[j] = padCell(w, c, targets[j])
+		}
+		data = append(data, row)
 	}
 	tableCfg := guilib.TableCfgFromData(data)
 	tableCfg.ID = "ports-table"
@@ -161,11 +183,6 @@ func mainView(w *guilib.Window) guilib.View {
 	tableCfg.BorderStyle = guilib.TableBorderNone
 	tableCfg.FreezeHeader = true
 	tableCfg.CellPadding = guilib.PadAll(guilib.PadMedium)
-	// 列宽地板 = 窗口可用宽的均分：六列恒铺满窗口（内容更宽则横向滚动）
-	// 注意：列宽测量只看 Value 文本，ColumnWidthDefault 不参与测量，只有 Min 是地板
-	if ww, _ := w.WindowSize(); ww > 24 {
-		tableCfg.ColumnWidthMin = (float32(ww) - 24) / 6
-	}
 	// 键盘可导航、单选；索引空间是 cfg.Data（0 = 冻结表头）
 	tableCfg.Focusable = true
 	tableCfg.OnSelect = onSelectTable
@@ -188,6 +205,7 @@ func mainView(w *guilib.Window) guilib.View {
 					Sizing:      guilib.FillFit,
 					Text:        query,
 					Placeholder: "搜索：端口 / 进程名 / PID",
+					Padding:     guilib.PaddingMedium,
 					OnTextChanged: func(text string, ctx guilib.EventCtx) {
 						st := guilib.State[uiState](ctx.Window)
 						st.mu.Lock()
@@ -200,6 +218,7 @@ func mainView(w *guilib.Window) guilib.View {
 					Items:    scopeLabels,
 					Selected: []string{scope},
 					MinWidth: 110,
+					Padding:  guilib.PaddingMedium,
 					OnSelect: func(sel []string, ctx guilib.EventCtx) {
 						if len(sel) == 0 {
 							return
@@ -216,6 +235,7 @@ func mainView(w *guilib.Window) guilib.View {
 					Items:    intervalLabels,
 					Selected: []string{interval},
 					MinWidth: 110,
+					Padding:  guilib.PaddingMedium,
 					OnSelect: func(sel []string, ctx guilib.EventCtx) {
 						if len(sel) == 0 {
 							return
@@ -228,7 +248,8 @@ func mainView(w *guilib.Window) guilib.View {
 					},
 				}),
 				guilib.Button(guilib.ButtonCfg{
-					ID: "portsight-refresh",
+					ID:      "portsight-refresh",
+					Padding: guilib.PaddingMedium,
 					OnClick: func(ctx guilib.EventCtx) {
 						refreshAsync(ctx.Window)
 					},
@@ -243,15 +264,25 @@ func mainView(w *guilib.Window) guilib.View {
 
 	if selPID != 0 {
 		content = append(content, detailCard(w))
+		if d := s.detail; d != nil && !killing {
+			occ := core.Occupancy{Port: d.Port, Protocol: d.Protocol, PID: d.PID, ProcessName: d.ProcessName}
+			path := d.Exe
+			// 结束按钮在详情滚动区之外，右下角
+			content = append(content, guilib.Row(guilib.ContainerCfg{
+				Sizing:  guilib.FillFit,
+				HAlign:  guilib.HAlignEnd,
+				Content: []guilib.View{killButton(occ, path)},
+			}))
+		}
+		if killing {
+			content = append(content, wrapText("正在结束…"))
+		}
 	}
 	for _, line := range report {
 		content = append(content, wrapText(line))
 	}
 
-	status := "正在结束进程…"
-	if !killing {
-		status = statusText(len(all), len(filtered), loading, lerr)
-	}
+	status := statusText(len(all), len(filtered), loading, lerr)
 	content = append(content, guilib.Label(status, guilib.TextStyle{}))
 
 	return guilib.Column(guilib.ContainerCfg{
@@ -260,6 +291,35 @@ func mainView(w *guilib.Window) guilib.View {
 		Spacing: guilib.SpacingMedium,
 		Content: content,
 	})
+}
+
+// killButton 结束选中进程的按钮（确认对话框在 confirmKill）。
+func killButton(occ core.Occupancy, path string) guilib.View {
+	return guilib.Button(guilib.ButtonCfg{
+		ID:      "portsight-kill",
+		Padding: guilib.PaddingMedium,
+		OnClick: func(ctx guilib.EventCtx) {
+			confirmKill(ctx.Window, occ, path)
+		},
+		Content: []guilib.View{guilib.Text(guilib.TextCfg{Text: "结束该进程"})},
+	})
+}
+
+// padCell 用尾随空格把文本测量宽撑到目标像素（列宽权重分配）。
+func padCell(w *guilib.Window, text string, targetPx float32) string {
+	cur := w.TextWidth(text, guilib.CurrentTheme().TextStyleDef)
+	if cur >= targetPx {
+		return text
+	}
+	sw := w.TextWidth(" ", guilib.CurrentTheme().TextStyleDef)
+	if sw <= 0 {
+		return text
+	}
+	n := int((targetPx - cur) / sw)
+	if n <= 0 {
+		return text
+	}
+	return text + strings.Repeat(" ", n)
 }
 
 // onSelectTable 记录选中（cfg.Data 索引，0 = 表头）并异步加载详情。
@@ -342,36 +402,52 @@ func addrChips(addrs []string) guilib.View {
 	})
 }
 
-// detailCard 选中进程的详情卡片 + 结束按钮。
+// detailCard 选中进程的详情卡片（滚动区内，无按钮——结束按钮在滚动区外右下角）。
 func detailCard(w *guilib.Window) guilib.View {
 	s := guilib.State[uiState](w)
 	s.mu.Lock()
 	d, derr, busy := s.detail, s.detailErr, s.detailBusy
-	killing := s.killing
 	s.mu.Unlock()
 
-	var keys, vals []guilib.View
+	rows := make([]guilib.View, 0, 12)
 	addText := func(key, id, val string) {
 		if strings.TrimSpace(val) == "" {
 			val = "-"
 		}
-		keys = append(keys, guilib.Text(guilib.TextCfg{
-			Text:      key,
-			TextStyle: guilib.CurrentTheme().TextStyleTitleSmall,
-		}))
-		vals = append(vals, guilib.Text(guilib.TextCfg{
-			ID:        id,
-			Text:      val,
-			Mode:      guilib.TextModeWrap,
-			Focusable: true,
+		rows = append(rows, guilib.Row(guilib.ContainerCfg{
+			Sizing:  guilib.FillFit,
+			VAlign:  guilib.VAlignMiddle,
+			Spacing: guilib.SpacingMedium,
+			Content: []guilib.View{
+				guilib.Text(guilib.TextCfg{
+					Text:      key,
+					TextStyle: guilib.CurrentTheme().TextStyleTitleSmall,
+					MinWidth:  104,
+				}),
+				guilib.Text(guilib.TextCfg{
+					ID:        id,
+					Text:      val,
+					Mode:      guilib.TextModeWrap,
+					Focusable: true,
+					Sizing:    guilib.FillFit,
+				}),
+			},
 		}))
 	}
-	addView := func(key string, v guilib.View) {
-		keys = append(keys, guilib.Text(guilib.TextCfg{
-			Text:      key,
-			TextStyle: guilib.CurrentTheme().TextStyleTitleSmall,
+	addView := func(key string, minW float32, v guilib.View) {
+		rows = append(rows, guilib.Row(guilib.ContainerCfg{
+			Sizing:  guilib.FillFit,
+			VAlign:  guilib.VAlignMiddle,
+			Spacing: guilib.SpacingMedium,
+			Content: []guilib.View{
+				guilib.Text(guilib.TextCfg{
+					Text:      key,
+					TextStyle: guilib.CurrentTheme().TextStyleTitleSmall,
+					MinWidth:  minW,
+				}),
+				v,
+			},
 		}))
-		vals = append(vals, v)
 	}
 
 	switch {
@@ -386,36 +462,12 @@ func detailCard(w *guilib.Window) guilib.View {
 		addText("进程名", "d-name", d.ProcessName)
 		addText("PID", "d-pid", strconv.Itoa(int(d.PID)))
 		addText("用户", "d-user", d.User)
-		addView("监听地址", addrChips(d.Addrs))
+		addView("监听地址", 104, addrChips(d.Addrs))
 		addText("路径", "d-exe", d.Exe)
 		addText("命令行", "d-cmd", d.Cmdline)
 		addText("启动时间", "d-time", core.FormatTime(d.StartTime))
 		addText("父进程", "d-parent", parentText(d))
-		if killing {
-			addText("状态", "d-killing", "正在结束…")
-		} else {
-			occ := core.Occupancy{Port: d.Port, Protocol: d.Protocol, PID: d.PID, ProcessName: d.ProcessName}
-			path := d.Exe
-			addView("操作", guilib.Button(guilib.ButtonCfg{
-				ID: "portsight-kill",
-				OnClick: func(ctx guilib.EventCtx) {
-					confirmKill(ctx.Window, occ, path)
-				},
-				Content: []guilib.View{guilib.Text(guilib.TextCfg{Text: "结束该进程"})},
-			}))
-		}
 	}
-
-	keysCol := guilib.Column(guilib.ContainerCfg{
-		Sizing:  guilib.FitFit,
-		Spacing: guilib.SpacingPx(6),
-		Content: keys,
-	})
-	valsCol := guilib.Column(guilib.ContainerCfg{
-		Sizing:  guilib.FillFit,
-		Spacing: guilib.SpacingPx(6),
-		Content: vals,
-	})
 
 	// 详情区限高 + 垂直滚动：内容（长命令行等）超高时出现滚动条，不顶爆窗口
 	maxH := float32(0)
@@ -428,14 +480,8 @@ func detailCard(w *guilib.Window) guilib.View {
 		Scrollable: true,
 		ID:         "portsight-detail",
 		Padding:    guilib.PaddingMedium,
-		Spacing:    guilib.SpacingSmall,
-		Content: []guilib.View{
-			guilib.Row(guilib.ContainerCfg{
-				Sizing:  guilib.FillFill,
-				Spacing: guilib.SpacingMedium,
-				Content: []guilib.View{keysCol, valsCol},
-			}),
-		},
+		Spacing:    guilib.SpacingPx(4),
+		Content:    rows,
 	})
 }
 

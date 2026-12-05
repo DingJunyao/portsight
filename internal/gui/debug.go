@@ -33,7 +33,7 @@ func applyDebugTheme() {
 			cfg.TextStyleDef.Family = "Microsoft YaHei UI"
 			t = guilib.ThemeMaker(cfg)
 		}
-		guilib.SetTheme(t)
+		guilib.SetTheme(t.WithPadding(false))
 	}
 }
 
@@ -65,50 +65,9 @@ func fakeUIState() *uiState {
 	}
 }
 
-// fieldRowV 带开关的详情行（排版调试用）。
-func fieldRowV(key, id, value string, useTitle bool, minWidth float32, valueFocusable, fixedKey bool) guilib.View {
-	kc := guilib.TextCfg{Text: key}
-	if useTitle {
-		kc.TextStyle = guilib.CurrentTheme().TextStyleTitle
-	}
-	if minWidth > 0 {
-		kc.MinWidth = minWidth
-	}
-	if fixedKey {
-		kc.Sizing = guilib.FixedFixed
-	}
-	vc := guilib.TextCfg{ID: id, Text: value, Mode: guilib.TextModeWrap, Focusable: valueFocusable}
-	return guilib.Row(guilib.ContainerCfg{
-		Sizing:  guilib.FillFit,
-		VAlign:  guilib.VAlignMiddle,
-		Spacing: guilib.SpacingMedium,
-		Content: []guilib.View{
-			guilib.Text(kc),
-			guilib.Text(vc),
-		},
-	})
-}
-
-func bisectRows(fixedKey bool) guilib.View {
-	inner := []guilib.View{
-		fieldRowV("端口", "b1", "138", true, 104, true, fixedKey),
-		fieldRowV("进程名", "b2", "System", true, 104, true, fixedKey),
-		fieldRowV("PID", "b3", "4", true, 104, true, fixedKey),
-	}
-	return guilib.Column(guilib.ContainerCfg{
-		Sizing:  guilib.FillFit,
-		Spacing: guilib.SpacingPx(4),
-		Content: inner,
-	})
-}
-
-// bisectView 排版调试用：监听地址行对齐方案对比。
+// bisectView 排版解剖：fieldRow 各属性对行距的贡献。
 func bisectView(w *guilib.Window) guilib.View {
-	addrVariant := func(label string, pad guilib.Padding, vAlign guilib.VerticalAlign, style guilib.TextStyle) guilib.View {
-		chips := []guilib.View{
-			guilib.Badge(guilib.BadgeCfg{Label: "0.0.0.0", TextStyle: style, Padding: pad}),
-			guilib.Badge(guilib.BadgeCfg{Label: "::", TextStyle: style, Padding: pad}),
-		}
+	pair := func(label string, key guilib.TextCfg, val guilib.TextCfg) guilib.View {
 		return guilib.Column(guilib.ContainerCfg{
 			Sizing:  guilib.FillFit,
 			Spacing: guilib.SpacingPx(4),
@@ -116,32 +75,39 @@ func bisectView(w *guilib.Window) guilib.View {
 				guilib.Label(label, guilib.TextStyle{}),
 				guilib.Row(guilib.ContainerCfg{
 					Sizing:  guilib.FillFit,
-					VAlign:  vAlign,
+					VAlign:  guilib.VAlignMiddle,
 					Spacing: guilib.SpacingMedium,
-					Content: []guilib.View{
-						guilib.Text(guilib.TextCfg{
-							Text:      "监听地址",
-							TextStyle: guilib.CurrentTheme().TextStyleTitleSmall,
-							MinWidth:  104,
-						}),
-						guilib.Row(guilib.ContainerCfg{
-							Sizing:  guilib.FillFit,
-							Spacing: guilib.SpacingSmall,
-							Content: chips,
-						}),
-					},
+					Content: []guilib.View{guilib.Text(key), guilib.Text(val)},
+				}),
+				guilib.Row(guilib.ContainerCfg{
+					Sizing:  guilib.FillFit,
+					VAlign:  guilib.VAlignMiddle,
+					Spacing: guilib.SpacingMedium,
+					Content: []guilib.View{guilib.Text(key), guilib.Text(val)},
 				}),
 			},
 		})
 	}
+	baseKey := guilib.TextCfg{Text: "端口"}
+	baseVal := guilib.TextCfg{Text: "138"}
+
+	minKey := guilib.TextCfg{Text: "端口", MinWidth: 104}
+
+	titleKey := guilib.TextCfg{Text: "端口"}
+	titleKey.TextStyle = guilib.CurrentTheme().TextStyleTitleSmall
+
+	wrapVal := guilib.TextCfg{Text: "138", Mode: guilib.TextModeWrap, Sizing: guilib.FillFit, Focusable: true}
+
 	return guilib.Column(guilib.ContainerCfg{
 		Sizing:  guilib.FillFill,
 		Padding: guilib.PaddingMedium,
 		Spacing: guilib.SpacingSmall,
 		Content: []guilib.View{
-			addrVariant("X1 NoPadding+中对齐", guilib.NoPadding, guilib.VAlignMiddle, guilib.CurrentTheme().TextStyleDef),
-			addrVariant("X2 小内边距+中对齐", guilib.PadAll(guilib.PadSmall), guilib.VAlignMiddle, guilib.CurrentTheme().TextStyleDef),
-			addrVariant("X3 NoPadding+上对齐", guilib.NoPadding, guilib.VAlignTop, guilib.CurrentTheme().TextStyleDef),
+			pair("B0 基线", baseKey, baseVal),
+			pair("B1 键 MinWidth104", minKey, baseVal),
+			pair("B2 键 TitleSmall", titleKey, baseVal),
+			pair("B3 值 wrap+FillFit+Focusable", baseKey, wrapVal),
+			pair("B4 全组合（当前 fieldRow）", minKey, wrapVal),
 		},
 	})
 }
