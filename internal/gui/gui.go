@@ -510,15 +510,10 @@ func detailCard(w *guilib.Window) guilib.View {
 		addText("父进程", "d-parent", parentText(d))
 	}
 
-	// 详情区限高 + 垂直滚动：内容（长命令行等）超高时出现滚动条，不顶爆窗口。
+	// 详情区 FillFill 跟随分割面板高度；垂直滚动处理长内容。
 	// 右侧多留 16px 给纵向滚动条，避免长文本被滚动条盖住。
-	maxH := float32(0)
-	if _, wh := w.WindowSize(); wh > 0 {
-		maxH = float32(wh) * 0.45
-	}
 	return guilib.Column(guilib.ContainerCfg{
-		Sizing:     guilib.FillFit,
-		MaxHeight:  maxH,
+		Sizing:     guilib.FillFill,
 		Scrollable: true,
 		ID:         "portsight-detail",
 		Padding:    guilib.NewPadding(12, 28, 12, 12),
