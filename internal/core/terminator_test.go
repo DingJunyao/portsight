@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -210,5 +211,30 @@ func TestTerminateDryRunNoSignals(t *testing.T) {
 	}
 	if len(rep.Recheck) != 0 {
 		t.Errorf("dry-run needs no recheck: %+v", rep.Recheck)
+	}
+}
+
+func TestRefuseReason(t *testing.T) {
+	if RefuseReason(4) == "" || RefuseReason(1) == "" || RefuseReason(0) == "" {
+		t.Error("system PIDs must have refusal reason")
+	}
+	if RefuseReason(1234) != "" {
+		t.Error("normal PID must not be refused")
+	}
+}
+
+func TestReportLines(t *testing.T) {
+	rep := TerminateReport{
+		Results: []TerminateResult{
+			{PID: 100, ProcessName: "node", Killed: true, Graceful: true},
+			{PID: 4, ProcessName: "System", Refused: true, Err: errors.New("拒绝: 系统进程不可结束（PID 4）")},
+		},
+		Recheck: []PortRecheck{{Port: 8080, Released: true}},
+	}
+	joined := strings.Join(ReportLines(rep), "\n")
+	for _, want := range []string{"已结束 [优雅]", "拒绝: 系统进程不可结束", "端口 8080 已释放"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("report missing %q:\n%s", want, joined)
+		}
 	}
 }

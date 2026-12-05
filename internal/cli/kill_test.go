@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"portsight/internal/core"
+	"portsight/internal/elevate"
 )
 
 type ktKiller struct {
@@ -244,5 +245,81 @@ func TestKillDryRunWithoutYesInScriptMode(t *testing.T) {
 	}
 	if len(k.graced)+len(k.forced) != 0 {
 		t.Error("dry-run must not touch process")
+	}
+}
+
+// elevatedDeps 构造“需提权”目标（当前用户与进程属主不同）。
+func elevatedDeps(k *ktKiller) killDeps {
+	tbl := &ktTable{rows: []core.SocketRow{
+		{Protocol: core.TCP, LocalAddr: "0.0.0.0", LocalPort: 8080, State: "LISTEN", PID: 100},
+	}}
+	k.tbl = tbl
+	lister := core.NewLister(tbl, ktProc{}, "different-user")
+	return killDeps{
+		lister:       lister,
+		terminator:   core.NewTerminator(k, lister),
+		in:           nil,
+		isTTY:        false,
+		out:          &bytes.Buffer{},
+		errW:         &bytes.Buffer{},
+		graceTimeout: testGraceTimeout,
+		forceTimeout: testGraceTimeout,
+	}
+}
+
+func swapRunElevatedKill(t *testing.T, fn func([]uint16) (core.TerminateReport, error)) {
+	t.Helper()
+	old := elevate.RunElevatedKill
+	elevate.RunElevatedKill = fn
+	t.Cleanup(func() { elevate.RunElevatedKill = old })
+}
+
+func TestKillElevatedScriptRefusesWithoutYes(t *testing.T) {
+	called := false
+	swapRunElevatedKill(t, func([]uint16) (core.TerminateReport, error) {
+		called = true
+		return core.TerminateReport{}, nil
+	})
+	k := &ktKiller{alive: true}
+	d := elevatedDeps(k)
+	code := runKillWith(d, []string{"8080"})
+	if code != 1 {
+		t.Errorf("elevated target in script mode must refuse, exit=%d", code)
+	}
+	if !strings.Contains(d.errW.(*bytes.Buffer).String(), "管理员权限") {
+		t.Errorf("refusal must mention elevation: %s", d.errW.(*bytes.Buffer).String())
+	}
+	if called {
+		t.Error("must not elevate without --yes")
+	}
+	if len(k.graced)+len(k.forced) != 0 {
+		t.Error("must not touch process")
+	}
+}
+
+func TestKillElevatedWithYesCallsElevated(t *testing.T) {
+	var gotPorts []uint16
+	swapRunElevatedKill(t, func(ports []uint16) (core.TerminateReport, error) {
+		gotPorts = ports
+		rep := core.TerminateReport{
+			Results: []core.TerminateResult{{PID: 100, ProcessName: "node", Killed: true}},
+			Recheck: []core.PortRecheck{{Port: 8080, Released: true}},
+		}
+		return rep, nil
+	})
+	k := &ktKiller{alive: true}
+	d := elevatedDeps(k)
+	code := runKillWith(d, []string{"--yes", "8080"})
+	if code != 0 {
+		t.Errorf("elevated with --yes should succeed, exit=%d out=%s", code, d.out.(*bytes.Buffer).String())
+	}
+	if len(gotPorts) != 1 || gotPorts[0] != 8080 {
+		t.Errorf("elevated ports wrong: %v", gotPorts)
+	}
+	if !strings.Contains(d.out.(*bytes.Buffer).String(), "已结束") {
+		t.Errorf("report missing: %s", d.out.(*bytes.Buffer).String())
+	}
+	if len(k.graced)+len(k.forced) != 0 {
+		t.Error("elevated path must not run local terminator")
 	}
 }

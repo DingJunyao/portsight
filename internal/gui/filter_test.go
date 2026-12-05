@@ -78,20 +78,3 @@ func TestStatusText(t *testing.T) {
 		t.Errorf("error: %q", s)
 	}
 }
-
-func TestKillReportLines(t *testing.T) {
-	rep := core.TerminateReport{
-		Results: []core.TerminateResult{
-			{PID: 100, ProcessName: "node", Killed: true, Graceful: true},
-			{PID: 4, ProcessName: "System", Refused: true, Err: errors.New("拒绝: 系统进程不可结束（PID 4）")},
-		},
-		Recheck: []core.PortRecheck{{Port: 8080, Released: true}},
-	}
-	lines := killReportLines(rep)
-	joined := strings.Join(lines, "\n")
-	for _, want := range []string{"已结束 [优雅]", "拒绝: 系统进程不可结束", "端口 8080 已释放"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("report missing %q:\n%s", want, joined)
-		}
-	}
-}

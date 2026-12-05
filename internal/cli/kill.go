@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"portsight/internal/core"
+	"portsight/internal/elevate"
 
 	"golang.org/x/term"
 )
@@ -77,6 +78,16 @@ func runKillWith(d killDeps, args []string) int {
 		targets[i] = r.Occupancy
 	}
 
+	// 提权分流（故事 11-13）：需提权目标走 UAC 提升副本；
+	// 权限内目标走原路径（全程零弹窗）；系统拒杀目标由内核规则处理。
+	hasElevated := false
+	for _, tg := range targets {
+		if core.RefuseReason(tg.PID) == "" && tg.NeedsElevation {
+			hasElevated = true
+			break
+		}
+	}
+
 	var opts core.TerminateOptions
 	opts.GraceTimeout = d.graceTimeout
 	opts.ForceTimeout = d.forceTimeout
@@ -84,6 +95,17 @@ func runKillWith(d killDeps, args []string) int {
 	switch {
 	case dryRun:
 		// dry-run 无副作用，不需要确认也不要求 --yes（故事 9）
+	case hasElevated:
+		// UAC 授权框即用户确认（故事 12）：交互模式提示后直接提权，脚本模式需 --yes
+		switch {
+		case assumeYes:
+		case d.isTTY && d.in != nil:
+			fmt.Fprintln(d.out, "目标需要管理员权限，将弹出 UAC 授权框确认…")
+		default:
+			fmt.Fprintln(d.errW, "kill: 目标需要管理员权限。请以管理员身份运行，或在交互模式确认后重试（脚本模式需 --yes）")
+			return 1
+		}
+		return runKillElevated(d, targets)
 	case assumeYes:
 		// 已显式授权，直接执行
 	case d.isTTY && d.in != nil:
@@ -129,6 +151,41 @@ func runKillWith(d killDeps, args []string) int {
 			fmt.Fprintf(d.out, "端口 %d 已释放\n", rc.Port)
 		} else {
 			fmt.Fprintf(d.out, "端口 %d 仍被占用\n", rc.Port)
+			ok = false
+		}
+	}
+	if !ok {
+		return 1
+	}
+	return 0
+}
+
+// runKillElevated 经 UAC 提升副本执行终止并回传报告（授权框即用户确认）。
+func runKillElevated(d killDeps, targets []core.Occupancy) int {
+	portSeen := map[uint16]bool{}
+	var ports []uint16
+	for _, tg := range targets {
+		if !portSeen[tg.Port] {
+			portSeen[tg.Port] = true
+			ports = append(ports, tg.Port)
+		}
+	}
+	rep, err := elevate.RunElevatedKill(ports)
+	if err != nil {
+		fmt.Fprintln(d.errW, "kill:", err)
+		return 1
+	}
+	ok := true
+	for _, line := range core.ReportLines(rep) {
+		fmt.Fprintln(d.out, line)
+	}
+	for _, r := range rep.Results {
+		if r.Refused || r.Err != nil {
+			ok = false
+		}
+	}
+	for _, rc := range rep.Recheck {
+		if !rc.Released {
 			ok = false
 		}
 	}

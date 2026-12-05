@@ -127,13 +127,21 @@ func (t *Terminator) Terminate(targets []Occupancy, opts TerminateOptions) Termi
 	return rep
 }
 
+// RefuseReason 系统级拒杀规则（内核硬拒绝，前端与提权决策共用）；空串表示可操作。
+func RefuseReason(pid int32) string {
+	// PID <= 1（init/idle）与 PID 4（Windows System / Linux 内核线程）都属系统进程。
+	if pid <= 1 || pid == 4 {
+		return fmt.Sprintf("拒绝: 系统进程不可结束（PID %d）", pid)
+	}
+	return ""
+}
+
 func (t *Terminator) killOne(tg Occupancy, opts TerminateOptions) TerminateResult {
 	res := TerminateResult{PID: tg.PID, ProcessName: tg.ProcessName, Port: tg.Port}
 	// 内核级硬拒绝（故事 10），前端无法绕过。
-	// PID <= 1（init/idle）与 PID 4（Windows System / Linux 内核线程）都属系统进程。
-	if tg.PID <= 1 || tg.PID == 4 {
+	if reason := RefuseReason(tg.PID); reason != "" {
 		res.Refused = true
-		res.Err = fmt.Errorf("拒绝: 系统进程不可结束（PID %d）", tg.PID)
+		res.Err = errors.New(reason)
 		return res
 	}
 	if tg.PID == t.self {
@@ -200,6 +208,39 @@ func (t *Terminator) recheck(ports []uint16) []PortRecheck {
 	}
 	for _, p := range ports {
 		out = append(out, PortRecheck{Port: p, Released: err == nil && !occupied[p]})
+	}
+	return out
+}
+
+// ReportLines 把终止报告渲染成用户可读的行（CLI 与 GUI 共用）。
+func ReportLines(rep TerminateReport) []string {
+	var out []string
+	for _, r := range rep.Results {
+		switch {
+		case r.Skipped:
+			out = append(out, fmt.Sprintf("已跳过 PID %d (%s)", r.PID, r.ProcessName))
+		case r.Refused:
+			out = append(out, fmt.Sprintf("PID %d (%s) %v", r.PID, r.ProcessName, r.Err))
+		case r.Err != nil:
+			out = append(out, fmt.Sprintf("PID %d (%s) 失败: %v", r.PID, r.ProcessName, r.Err))
+		case r.Killed:
+			mode := "强杀"
+			if r.Graceful {
+				mode = "优雅"
+			}
+			note := ""
+			if r.Note != "" {
+				note = "（" + r.Note + "）"
+			}
+			out = append(out, fmt.Sprintf("PID %d (%s) 已结束 [%s]%s", r.PID, r.ProcessName, mode, note))
+		}
+	}
+	for _, rc := range rep.Recheck {
+		if rc.Released {
+			out = append(out, fmt.Sprintf("端口 %d 已释放", rc.Port))
+		} else {
+			out = append(out, fmt.Sprintf("端口 %d 仍被占用", rc.Port))
+		}
 	}
 	return out
 }

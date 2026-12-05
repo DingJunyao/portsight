@@ -70,34 +70,3 @@ func statusText(total, shown int, loading bool, err error) string {
 		return fmt.Sprintf("共 %d 个占用，显示 %d 个", total, shown)
 	}
 }
-
-// killReportLines 把终止报告渲染成与 CLI 一致的行。
-func killReportLines(rep core.TerminateReport) []string {
-	var out []string
-	for _, r := range rep.Results {
-		switch {
-		case r.Skipped:
-			out = append(out, fmt.Sprintf("已跳过 PID %d (%s)", r.PID, r.ProcessName))
-		case r.Refused || r.Err != nil:
-			out = append(out, fmt.Sprintf("PID %d (%s) %v", r.PID, r.ProcessName, r.Err))
-		case r.Killed:
-			mode := "强杀"
-			if r.Graceful {
-				mode = "优雅"
-			}
-			note := ""
-			if r.Note != "" {
-				note = "（" + r.Note + "）"
-			}
-			out = append(out, fmt.Sprintf("PID %d (%s) 已结束 [%s]%s", r.PID, r.ProcessName, mode, note))
-		}
-	}
-	for _, rc := range rep.Recheck {
-		if rc.Released {
-			out = append(out, fmt.Sprintf("端口 %d 已释放", rc.Port))
-		} else {
-			out = append(out, fmt.Sprintf("端口 %d 仍被占用", rc.Port))
-		}
-	}
-	return out
-}

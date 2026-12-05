@@ -6,6 +6,7 @@ import (
 
 	"portsight/internal/app"
 	"portsight/internal/cli"
+	"portsight/internal/elevate"
 	"portsight/internal/gui"
 )
 
@@ -13,6 +14,11 @@ var version = "dev"
 
 func main() {
 	args := os.Args[1:]
+	// 提权子进程模式：执行任务后退出，不进入主界面（结果经临时文件回传）
+	if len(args) >= 2 && args[0] == "--elevated-run" {
+		elevate.ExecuteJob(args[1])
+		os.Exit(0)
+	}
 	mode, _ := app.DecideMode(args)
 	if mode == app.ModeGUI {
 		os.Exit(gui.Run(version))

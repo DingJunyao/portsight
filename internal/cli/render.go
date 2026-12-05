@@ -47,7 +47,7 @@ func renderList(entries []core.Occupancy) string {
 	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "端口\t协议\t进程名\tPID\t用户\t监听地址")
 	for _, o := range entries {
-		fmt.Fprintf(w, "%d\t%s\t%s\t%d\t%s\t%s\n", o.Port, o.Protocol, o.ProcessName, o.PID, o.User, o.Addr)
+		fmt.Fprintf(w, "%d\t%s\t%s\t%d\t%s\t%s\n", o.Port, o.Protocol, cliName(o.ProcessName, o.NeedsElevation), o.PID, o.User, o.Addr)
 	}
 	w.Flush()
 	return b.String()
@@ -60,7 +60,7 @@ func renderVerbose(rows []core.VerboseRow) string {
 	fmt.Fprintln(w, "端口\t协议\t进程名\tPID\t用户\t监听地址\t路径\t命令行")
 	for _, r := range rows {
 		fmt.Fprintf(w, "%d\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n",
-			r.Port, r.Protocol, r.ProcessName, r.PID, r.User, r.Addr, r.Exe, r.Cmdline)
+			r.Port, r.Protocol, cliName(r.ProcessName, r.NeedsElevation), r.PID, r.User, r.Addr, r.Exe, r.Cmdline)
 	}
 	w.Flush()
 	return b.String()
@@ -88,6 +88,14 @@ func renderInfo(details []core.ProcessDetail) string {
 		fmt.Fprintf(&b, "  父进程:    %s\n", parent)
 	}
 	return b.String()
+}
+
+// cliName 需提权条目在列表里带标记（故事 11）。
+func cliName(name string, needsElevation bool) string {
+	if needsElevation {
+		return name + " [需提权]"
+	}
+	return name
 }
 
 func runList(args []string) int {
