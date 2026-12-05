@@ -148,7 +148,7 @@ func mainView(w *guilib.Window) guilib.View {
 	// go-gui 无逐列宽度 API，列宽 = Value 文本测量宽，用尾随空格把每列撑到目标宽。
 	// 目标总宽留出页面内边距、纵向滚动条与舍入余量，保证不出横向滚动条。
 	ww, _ := w.WindowSize()
-	targetTotal := float32(ww) - 150
+	targetTotal := float32(ww) - 220
 	if targetTotal < 400 {
 		targetTotal = 400
 	}
@@ -416,7 +416,7 @@ func detailCard(w *guilib.Window) guilib.View {
 		}
 		rows = append(rows, guilib.Row(guilib.ContainerCfg{
 			Sizing:  guilib.FillFit,
-			VAlign:  guilib.VAlignMiddle,
+			VAlign:  guilib.VAlignTop,
 			Spacing: guilib.SpacingMedium,
 			Content: []guilib.View{
 				guilib.Text(guilib.TextCfg{
@@ -437,7 +437,7 @@ func detailCard(w *guilib.Window) guilib.View {
 	addView := func(key string, minW float32, v guilib.View) {
 		rows = append(rows, guilib.Row(guilib.ContainerCfg{
 			Sizing:  guilib.FillFit,
-			VAlign:  guilib.VAlignMiddle,
+			VAlign:  guilib.VAlignTop,
 			Spacing: guilib.SpacingMedium,
 			Content: []guilib.View{
 				guilib.Text(guilib.TextCfg{
