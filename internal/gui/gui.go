@@ -148,7 +148,9 @@ func mainView(w *guilib.Window) guilib.View {
 	// go-gui 无逐列宽度 API，列宽 = Value 文本测量宽，用尾随空格把每列撑到目标宽。
 	// 目标总宽留出页面内边距、纵向滚动条与舍入余量，保证不出横向滚动条。
 	ww, _ := w.WindowSize()
-	targetTotal := float32(ww) - 220
+	// 目标总宽 = 视口宽（窗宽 - 页面内边距24 - 纵向滚动条约10），
+	// 再加单元格外边距(6列×8px)回补：padCell 撑的是纯文本宽，测量时还会加上 CellPadding
+	targetTotal := float32(ww) - 90
 	if targetTotal < 400 {
 		targetTotal = 400
 	}
@@ -182,7 +184,7 @@ func mainView(w *guilib.Window) guilib.View {
 	// showcase 风格：无边框 + 冻结表头（滚动时表头常驻）
 	tableCfg.BorderStyle = guilib.TableBorderNone
 	tableCfg.FreezeHeader = true
-	tableCfg.CellPadding = guilib.PadAll(guilib.PadMedium)
+	tableCfg.CellPadding = guilib.PadAll(4)
 	// 键盘可导航、单选；索引空间是 cfg.Data（0 = 冻结表头）
 	tableCfg.Focusable = true
 	tableCfg.OnSelect = onSelectTable
@@ -471,7 +473,8 @@ func detailCard(w *guilib.Window) guilib.View {
 		addText("父进程", "d-parent", parentText(d))
 	}
 
-	// 详情区限高 + 垂直滚动：内容（长命令行等）超高时出现滚动条，不顶爆窗口
+	// 详情区限高 + 垂直滚动：内容（长命令行等）超高时出现滚动条，不顶爆窗口。
+	// 右侧多留 16px 给纵向滚动条，避免长文本被滚动条盖住。
 	maxH := float32(0)
 	if _, wh := w.WindowSize(); wh > 0 {
 		maxH = float32(wh) * 0.45
@@ -481,7 +484,7 @@ func detailCard(w *guilib.Window) guilib.View {
 		MaxHeight:  maxH,
 		Scrollable: true,
 		ID:         "portsight-detail",
-		Padding:    guilib.PaddingMedium,
+		Padding:    guilib.NewPadding(12, 28, 12, 12),
 		Spacing:    guilib.SpacingPx(4),
 		Content:    rows,
 	})
