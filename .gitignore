@@ -1,5 +1,6 @@
 /portsight
 /portsight.exe
+/portsight-release.exe
 *.test
 bin/
 *.png
