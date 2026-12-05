@@ -203,13 +203,16 @@ func mainView(w *guilib.Window) guilib.View {
 		ID:          "portsight-splitter",
 		Sizing:      guilib.FillFill,
 		Orientation: guilib.SplitterVertical,
+		HandleSize:  guilib.SomeF(14),
+		Collapsed:   collapsedState(selPID != 0),
 		First: guilib.SplitterPaneCfg{
 			Content: []guilib.View{guilib.Table(tableCfg)},
 			MinSize: 120,
 		},
 		Second: guilib.SplitterPaneCfg{
-			Content: []guilib.View{detailCard(w)},
-			MinSize: 100,
+			Content:     []guilib.View{detailCard(w)},
+			MinSize:     100,
+			Collapsible: true,
 		},
 	})
 
@@ -309,6 +312,14 @@ func mainView(w *guilib.Window) guilib.View {
 		Spacing: guilib.SpacingMedium,
 		Content: rootContent,
 	})
+}
+
+// collapsedState 未选中表格行时折叠详情面板。
+func collapsedState(hasSelection bool) guilib.SplitterCollapsed {
+	if hasSelection {
+		return guilib.SplitterCollapseNone
+	}
+	return guilib.SplitterCollapseSecond
 }
 
 // killButton 结束选中进程的按钮（确认对话框在 confirmKill）。
