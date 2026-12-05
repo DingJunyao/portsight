@@ -15,6 +15,9 @@ import (
 
 // Run opens the main window and blocks until it is closed.
 func Run(version string) int {
+	if !AcquireSingleInstance() {
+		return 0
+	}
 	// 采用 go-gui 内置的 WinUI/Fluent 风格主题（Windows 11 观感）：
 	// 细线直角控件、原生 12px 字号梯、WinUI 蓝强调色
 	if t, ok := guilib.ThemeGet("windows"); ok {
@@ -146,11 +149,9 @@ func mainView(w *guilib.Window) guilib.View {
 
 	// 列宽按权重分配（端口/协议/PID 窄，进程名/用户/监听地址宽）：
 	// go-gui 无逐列宽度 API，列宽 = Value 文本测量宽，用尾随空格把每列撑到目标宽。
-	// 目标总宽留出页面内边距、纵向滚动条与舍入余量，保证不出横向滚动条。
-	ww, _ := w.WindowSize()
-	// 目标总宽 = 视口宽（窗宽 - 页面内边距24 - 纵向滚动条约10），
-	// 再加单元格外边距(6列×8px)回补：padCell 撑的是纯文本宽，测量时还会加上 CellPadding
-	targetTotal := float32(ww) - 90
+	// 目标按左栏（表格窗格，分割条默认对半）宽度分配，留出滚动条与内边距余量。
+	paneW, _ := w.WindowSize()
+	targetTotal := float32(paneW)*0.5 - 110
 	if targetTotal < 400 {
 		targetTotal = 400
 	}
@@ -196,102 +197,117 @@ func mainView(w *guilib.Window) guilib.View {
 		}
 	}
 
-	content := []guilib.View{
-		guilib.Row(guilib.ContainerCfg{
-			Sizing:  guilib.FillFit,
-			VAlign:  guilib.VAlignMiddle,
-			Spacing: guilib.SpacingMedium,
-			Content: []guilib.View{
-				guilib.Input(guilib.InputCfg{
-					ID:          "portsight-search",
-					Sizing:      guilib.FillFit,
-					Text:        query,
-					Placeholder: "搜索：端口 / 进程名 / PID",
-					Padding:     guilib.PaddingMedium,
-					OnTextChanged: func(text string, ctx guilib.EventCtx) {
-						st := guilib.State[uiState](ctx.Window)
-						st.mu.Lock()
-						st.query = text
-						st.mu.Unlock()
-					},
-				}),
-				guilib.Select(guilib.SelectCfg{
-					ID:       "portsight-scope",
-					Items:    scopeLabels,
-					Selected: []string{scope},
-					MinWidth: 110,
-					Padding:  guilib.PaddingMedium,
-					OnSelect: func(sel []string, ctx guilib.EventCtx) {
-						if len(sel) == 0 {
-							return
-						}
-						st := guilib.State[uiState](ctx.Window)
-						st.mu.Lock()
-						st.scope = sel[0]
-						st.mu.Unlock()
-						refreshAsync(ctx.Window)
-					},
-				}),
-				guilib.Select(guilib.SelectCfg{
-					ID:       "portsight-interval",
-					Items:    intervalLabels,
-					Selected: []string{interval},
-					MinWidth: 110,
-					Padding:  guilib.PaddingMedium,
-					OnSelect: func(sel []string, ctx guilib.EventCtx) {
-						if len(sel) == 0 {
-							return
-						}
-						st := guilib.State[uiState](ctx.Window)
-						st.mu.Lock()
-						st.interval = sel[0]
-						st.mu.Unlock()
-						restartTicker(ctx.Window)
-					},
-				}),
-				guilib.Button(guilib.ButtonCfg{
-					ID:      "portsight-refresh",
-					Padding: guilib.PaddingMedium,
-					OnClick: func(ctx guilib.EventCtx) {
-						refreshAsync(ctx.Window)
-					},
-					Content: []guilib.View{
-						guilib.Text(guilib.TextCfg{Text: "刷新"}),
-					},
-				}),
-			},
-		}),
-		guilib.Table(tableCfg),
-	}
+	d := s.detail
 
-	if selPID != 0 {
-		content = append(content, detailCard(w))
-		if d := s.detail; d != nil && !killing {
-			occ := core.Occupancy{Port: d.Port, Protocol: d.Protocol, PID: d.PID, ProcessName: d.ProcessName}
-			path := d.Exe
-			// 结束按钮在详情滚动区之外，右下角
-			content = append(content, guilib.Row(guilib.ContainerCfg{
-				Sizing:  guilib.FillFit,
-				HAlign:  guilib.HAlignEnd,
-				Content: []guilib.View{killButton(occ, path)},
-			}))
-		}
+	splitter := guilib.Splitter(guilib.SplitterCfg{
+		ID:          "portsight-splitter",
+		Sizing:      guilib.FillFill,
+		Orientation: guilib.SplitterVertical,
+		First: guilib.SplitterPaneCfg{
+			Content: []guilib.View{guilib.Table(tableCfg)},
+			MinSize: 120,
+		},
+		Second: guilib.SplitterPaneCfg{
+			Content: []guilib.View{detailCard(w)},
+			MinSize: 100,
+		},
+	})
+
+	bottomContent := []guilib.View{
+		guilib.Label(statusText(len(all), len(filtered), loading, lerr), guilib.TextStyle{}),
+		guilib.Column(guilib.ContainerCfg{Sizing: guilib.FillFill}),
+	}
+	if selPID != 0 && d != nil {
+		occ := core.Occupancy{Port: d.Port, Protocol: d.Protocol, PID: d.PID, ProcessName: d.ProcessName}
+		path := d.Exe
 		if killing {
-			content = append(content, wrapText("正在结束…"))
+			bottomContent = append(bottomContent, wrapText("正在结束…"))
+		} else {
+			bottomContent = append(bottomContent, killButton(occ, path))
 		}
 	}
+	bottom := guilib.Row(guilib.ContainerCfg{
+		Sizing:  guilib.FillFit,
+		VAlign:  guilib.VAlignMiddle,
+		Content: bottomContent,
+	})
+	var reportViews []guilib.View
 	for _, line := range report {
-		content = append(content, wrapText(line))
+		reportViews = append(reportViews, wrapText(line))
 	}
 
-	status := statusText(len(all), len(filtered), loading, lerr)
-	content = append(content, guilib.Label(status, guilib.TextStyle{}))
+	topBar := guilib.Row(guilib.ContainerCfg{
+		Sizing:  guilib.FillFit,
+		VAlign:  guilib.VAlignMiddle,
+		Spacing: guilib.SpacingMedium,
+		Content: []guilib.View{
+			guilib.Input(guilib.InputCfg{
+				ID:          "portsight-search",
+				Sizing:      guilib.FillFit,
+				Text:        query,
+				Placeholder: "搜索：端口 / 进程名 / PID",
+				Padding:     guilib.PaddingMedium,
+				OnTextChanged: func(text string, ctx guilib.EventCtx) {
+					st := guilib.State[uiState](ctx.Window)
+					st.mu.Lock()
+					st.query = text
+					st.mu.Unlock()
+				},
+			}),
+			guilib.Select(guilib.SelectCfg{
+				ID:       "portsight-scope",
+				Items:    scopeLabels,
+				Selected: []string{scope},
+				MinWidth: 110,
+				Padding:  guilib.PaddingMedium,
+				OnSelect: func(sel []string, ctx guilib.EventCtx) {
+					if len(sel) == 0 {
+						return
+					}
+					st := guilib.State[uiState](ctx.Window)
+					st.mu.Lock()
+					st.scope = sel[0]
+					st.mu.Unlock()
+					refreshAsync(ctx.Window)
+				},
+			}),
+			guilib.Select(guilib.SelectCfg{
+				ID:       "portsight-interval",
+				Items:    intervalLabels,
+				Selected: []string{interval},
+				MinWidth: 110,
+				Padding:  guilib.PaddingMedium,
+				OnSelect: func(sel []string, ctx guilib.EventCtx) {
+					if len(sel) == 0 {
+						return
+					}
+					st := guilib.State[uiState](ctx.Window)
+					st.mu.Lock()
+					st.interval = sel[0]
+					st.mu.Unlock()
+					restartTicker(ctx.Window)
+				},
+			}),
+			guilib.Button(guilib.ButtonCfg{
+				ID:      "portsight-refresh",
+				Padding: guilib.PaddingMedium,
+				OnClick: func(ctx guilib.EventCtx) {
+					refreshAsync(ctx.Window)
+				},
+				Content: []guilib.View{
+					guilib.Text(guilib.TextCfg{Text: "刷新"}),
+				},
+			}),
+		},
+	})
 
+	rootContent := append([]guilib.View{topBar, splitter}, reportViews...)
+	rootContent = append(rootContent, bottom)
 	return guilib.Column(guilib.ContainerCfg{
 		Sizing:  guilib.FillFill,
 		Padding: guilib.PaddingMedium,
 		Spacing: guilib.SpacingMedium,
-		Content: content,
+		Content: rootContent,
 	})
 }
 
