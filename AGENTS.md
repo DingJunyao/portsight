@@ -1,0 +1,89 @@
+# AGENTS.md
+
+本文件约定本仓库的 AI 协作方式。项目事实以代码和构建配置为准；发现过时或与用户当前要求冲突的内容，指出并按适用的当前要求处理。
+
+## 项目与入口
+
+portsight：跨平台端口占用查看与进程结束工具。单二进制（免 cgo），CLI + GUI（go-gui）双形态，遇障才提权，先优雅后强杀。开源名 portsight，开发目录 E:\port_killer。
+
+- `main.go`：入口分流——GUI 模式、CLI 子命令、`--elevated-run` 提权子进程模式。
+- `internal/app`：模式路由；`internal/cli`：一次性命令（list/info/kill，交互与脚本双模式）。
+- `internal/core`：内核接缝——`List`/`Info`/`Terminate`、拒杀规则 `RefuseReason`、报告渲染 `ReportLines`；平台差异（套接字枚举/信号/taskkill）隔离在内核内。
+- `internal/gui`：go-gui 主界面（表格/详情/分割条/提权 UI）；`internal/elevate`：提权链路（Windows runas + UAC，Linux pkexec/sudo，macOS osascript）。
+- `cmd/guismoke`：soft 后端离线渲染 PNG，排版调试不依赖真窗口。
+- `docs/adr/`：架构决策（0001 技术栈、0002 遇障提权、0003 先优雅后强杀、0004 go-gui）；`docs/specs/`：需求规格（20 条用户故事）；`.scratch/portsight/tickets/`：任务票；`CONTEXT.md`：术语表。
+
+## 任务处理
+
+- 默认中文，简洁说明结论、依据和必要的下一步。问答/检查/审查默认只读；实现/修复/修改请求可直接编辑范围内文件。
+- 先阅读相关实现、调用方和测试；澄清影响业务含义、验收或外部操作目标的关键问题，常规实现选择自行处理。
+- 简单任务直接执行，复杂任务按需规划或委派，不自动展开整套技能流程，不扩大功能和重构范围。
+- 修改前检查已有变更，保留用户工作，直接冲突时先沟通；只整理本次涉及的代码、格式和注释。
+
+## 编码约定
+
+- 语言 Go 1.27（见 go.mod），格式化用 gofmt（无 EditorConfig 等额外格式配置）；注释用中文说明业务意图。
+- 分层：内核 `internal/core` 是唯一平台差异层；GUI/CLI 为薄壳，不直接接触系统 API。新增能力先进内核接缝（`List`/`Info`/`Terminate` 及其选项），前端只消费结果。
+- 平台分支用构建标签（`//go:build windows` / `!windows`）或 `runtime.GOOS` 运行时分流（提权方式、控制台修复）。
+- 新增工具、方法、转换、校验、常量或枚举前检索当前/相关模块、公共能力和已有依赖；阅读候选实现、调用方和必要测试，确认语义、空值、副作用及事务边界再直接复用。
+- 不复制、换名或增加无职责包装，不引入循环依赖；不适用时优先兼容扩展，确需新增则说明差异，避免过度抽象。仅删除本次确认无用的代码。
+- 业务状态、类型码、字典、错误码、阈值、时长、配置键使用常量/枚举/配置，说明单位并放在最小作用域；同义值一处定义，不机械提取基础字面量，不改变存储/接口/序列化契约。
+- 可执行文件输出（portsight*.exe、dist/）不入库；调试 PNG 输出到 `.scratch/` 且已被忽略。
+
+## go-gui 框架要点（v0.101.0，踩坑记录）
+
+- 主题默认给容器加 12px padding：必须 `SetTheme(t.WithPadding(false))`，否则每个 Row 被撑到 ~42px；控件（Input/Select/Button/Dialog）需各自显式 `Padding` 恢复盒子外观。
+- 表格列宽 = Value 文本测量宽：`ColumnWidthDefault` 不参与测量，`ColumnWidthMin` 是唯一地板（均分地板会导致恒出横向滚动条）；逐列权重用尾随空格撑测量宽实现（`padCell`）。
+- Splitter：`Ratio` 必须每帧从状态回传（`OnChange` 存回），否则拖动被重置；`Orientation: SplitterVertical` 为上下分割；未选中时用 `Collapsed: SplitterCollapseSecond` 折叠详情面板。
+- 可选中/复制文本：`TextCfg.Focusable: true`；自动换行：`Mode: TextModeWrap`；容器限高滚动：`Scrollable: true` + `ScrollMode: ScrollVerticalOnly`（禁横滚）+ `MaxHeight`。
+- 对话框：`DialogCustom` = `CustomView` + 自建按钮 + `DialogDismiss`；`WithPadding(false)` 后对话框需显式 `Padding`，否则样式崩坏。
+- 需要在真窗口外验证布局时，用 `cmd/guismoke`（`soft.RenderToPNG`）离线渲染 PNG 后直接查看，不猜样式。
+
+## 构建与验证
+
+仓库根目录执行；免 cgo，无需 MinGW/clang。
+
+```bash
+# 常规构建（Windows 发布形态：GUI 子系统无黑框 + 符号裁剪，约 19.7MB）
+CGO_ENABLED=0 go build -ldflags "-s -w -H windowsgui -X main.version=<版本>" -o portsight.exe .
+
+# 测试（全平台纯 Go）
+CGO_ENABLED=0 go test ./...
+
+# 交叉编译验证（Linux amd64/arm64、macOS arm64 均需通过）
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /dev/null .
+
+# GUI 离线渲染调试（输出 PNG 到指定路径）
+go run ./cmd/guismoke <out.png>
+```
+
+- Windows 构建必须带 `-H windowsgui`（否则双击出现黑框）；CLI 从 PowerShell 运行依赖 `main_windows.go` 的 AttachConsole 回附。
+- CI（`.github/workflows/build.yml`）：6 目标矩阵构建 + 单测 + CLI 冒烟（起监听 → list 可见 → kill → 复查释放）+ SHA256；`v*` tag 自动创建草稿 Release。CI 尚未在真实远端跑过。
+
+## 测试与运行边界
+
+- 业务行为变化更新测试；测试不依赖网络和管理员权限（提权/拒杀路径用包级变量注入 fake，如 `elevate.RunElevatedKill`、`fakeKiller`）。
+- 真机 UAC 验收（弹授权框、提权杀 SYSTEM 进程）属于人工验收项，不放进自动化测试。
+- `--elevated-run` 模式是提权子进程：执行任务、写结果文件后退出，不进入主界面、不做单实例检查。
+
+## 操作边界
+
+- 常规任务编辑可直接执行；删除无关文件、丢弃用户改动、重置或改写历史须明确授权。
+- 结束进程是本工具的核心功能，但对系统进程（PID ≤ 1、4）和自身进程的拒杀规则（`core.RefuseReason`）不可放松；提权必须经用户确认的 UAC 流程。
+- 不输出或提交密钥、Token、密码、敏感连接信息；个人设置与凭证留在本地私有配置。
+- 仅按用户要求 commit；push、合并、发布须相应授权。提交前核查差异和暂存区，作者沿用 Git 配置，提交后报告 commit 与推送状态。
+
+## 交付与按需资料
+
+- 说明改动、关键文件及实际验证命令/结果，区分编译、测试、运行、部署；未执行、跳过或失败须说明原因，不把静态检查写成运行成功。
+- 架构决策变更写 `docs/adr/`（沿用现有编号与格式）；新术语进 `CONTEXT.md`；需求或验收变化更新 `docs/specs/` 对应故事；任务状态更新 `.scratch/portsight/tickets/`。
+- 接口契约（内核 `List`/`Info`/`Terminate` 签名与 JSON 字段）变化时同步 CLI/GUI 两端与 `docs/specs/`；无数据库、无 SQL 交付。
+- 设计文档及图示仅在用户明确要求时提供；不引入数据库、工单系统或与本工具无关的流程。
+
+## 按需资料
+
+以下资料只在触发条件成立时读取，不预加载：
+
+- 改动内核接缝或平台差异实现前：读 `docs/adr/0001`（技术栈背景）、`docs/adr/0002`（提权策略）、`docs/adr/0003`（终止策略）、`docs/adr/0004`（GUI 框架）。
+- 需求或验收有歧义时：读 `docs/specs/2026-12-04-portsight-v1.md`（20 条用户故事）与 `CONTEXT.md`（占用、提权、下钻等术语定义）。
+- 排版/样式问题：先 `go run ./cmd/guismoke` 离线渲染定位，再改代码；go-gui 框架细节优先查模块缓存内源码（`go env GOMODCACHE` 下 `go-gui-org/go-gui@v0.101.0`）与官方 `examples/`。
