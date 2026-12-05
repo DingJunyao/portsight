@@ -296,12 +296,14 @@ func mainView(w *guilib.Window) guilib.View {
 // killButton 结束选中进程的按钮（确认对话框在 confirmKill）。
 func killButton(occ core.Occupancy, path string) guilib.View {
 	return guilib.Button(guilib.ButtonCfg{
-		ID:      "portsight-kill",
-		Padding: guilib.PaddingMedium,
+		ID:       "portsight-kill",
+		Label:    "结束该进程",
+		Variant:  guilib.ButtonSecondary,
+		Padding:  guilib.PaddingMedium,
+		MinWidth: 112,
 		OnClick: func(ctx guilib.EventCtx) {
 			confirmKill(ctx.Window, occ, path)
 		},
-		Content: []guilib.View{guilib.Text(guilib.TextCfg{Text: "结束该进程"})},
 	})
 }
 
@@ -498,6 +500,9 @@ func confirmKill(w *guilib.Window, occ core.Occupancy, path string) {
 		ID:         "confirm-kill",
 		DialogType: guilib.DialogCustom,
 		Title:      "确认结束进程",
+		// WithPadding(false) 之后对话框需显式内边距，否则内容贴边
+		Padding:  guilib.PaddingLarge,
+		MinWidth: guilib.Some(float32(380)),
 		CustomView: func(w *guilib.Window) guilib.View {
 			lines := []string{
 				"PID " + strconv.Itoa(int(occ.PID)) + "  " + occ.ProcessName,
@@ -511,22 +516,31 @@ func confirmKill(w *guilib.Window, occ core.Occupancy, path string) {
 			}
 			body = append(body, guilib.Row(guilib.ContainerCfg{
 				Sizing:  guilib.FillFit,
+				HAlign:  guilib.HAlignEnd,
 				Spacing: guilib.SpacingMedium,
 				Content: []guilib.View{
 					guilib.Button(guilib.ButtonCfg{
-						ID: "confirm-kill-cancel",
+						ID:         "confirm-kill-cancel",
+						Label:      "取消",
+						Variant:    guilib.ButtonSecondary,
+						Padding:    guilib.PaddingMedium,
+						MinWidth:   88,
+						SizeBorder: guilib.BorderThin,
+						Colors:     guilib.ColorSet{Border: guilib.CurrentTheme().ColorBorder},
 						OnClick: func(ctx guilib.EventCtx) {
 							ctx.Window.DialogDismiss()
 						},
-						Content: []guilib.View{guilib.Text(guilib.TextCfg{Text: "取消"})},
 					}),
 					guilib.Button(guilib.ButtonCfg{
-						ID: "confirm-kill-yes",
+						ID:       "confirm-kill-yes",
+						Label:    "确认结束",
+						Variant:  guilib.ButtonPrimary,
+						Padding:  guilib.PaddingMedium,
+						MinWidth: 96,
 						OnClick: func(ctx guilib.EventCtx) {
 							ctx.Window.DialogDismiss()
 							startKill(ctx.Window, occ)
 						},
-						Content: []guilib.View{guilib.Text(guilib.TextCfg{Text: "确认结束"})},
 					}),
 				},
 			}))

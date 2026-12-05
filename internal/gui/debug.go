@@ -22,6 +22,8 @@ func DebugWindow(version string) *guilib.Window {
 		EnableTextHinting: true,
 		OnInit: func(w *guilib.Window) {
 			w.SetView(mainView)
+			confirmKill(w, core.Occupancy{Port: 8080, Protocol: core.TCP, PID: 22152, ProcessName: "java.exe"},
+				`C:\opt\jdk\jdk8u512-b09\bin\java.exe`)
 		},
 	})
 }
