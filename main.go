@@ -10,7 +10,7 @@ import (
 	"portsight/internal/gui"
 )
 
-var version = "dev"
+var version = "v0.1.0"
 
 func main() {
 	args := os.Args[1:]
