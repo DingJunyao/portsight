@@ -151,9 +151,9 @@ func mainView(w *guilib.Window) guilib.View {
 
 	// 列宽按权重分配（端口/协议/PID 窄，进程名/用户/监听地址宽）：
 	// go-gui 无逐列宽度 API，列宽 = Value 文本测量宽，用尾随空格把每列撑到目标宽。
-	// 目标按左栏（表格窗格，分割条默认对半）宽度分配，留出滚动条与内边距余量。
+	// 上下分割下面板为全宽：目标总宽 = 窗宽 - 页面内边距24 - 纵向滚动条10 - 缓冲
 	paneW, _ := w.WindowSize()
-	targetTotal := float32(paneW)*0.5 - 110
+	targetTotal := float32(paneW) - 90
 	if targetTotal < 400 {
 		targetTotal = 400
 	}
@@ -428,18 +428,32 @@ func addrChips(addrs []string) guilib.View {
 	if len(addrs) == 0 {
 		return wrapText("-")
 	}
-	chips := make([]guilib.View, 0, len(addrs))
-	for _, a := range addrs {
-		chips = append(chips, guilib.Badge(guilib.BadgeCfg{
-			Label:     a,
-			TextStyle: guilib.CurrentTheme().TextStyleDef,
-			Padding:   guilib.NoPadding,
+	// 每行 3 枚 Badge，超出自动换行（go-gui 无流式布局）
+	const perRow = 3
+	var rows []guilib.View
+	for start := 0; start < len(addrs); start += perRow {
+		end := start + perRow
+		if end > len(addrs) {
+			end = len(addrs)
+		}
+		chips := make([]guilib.View, 0, end-start)
+		for _, a := range addrs[start:end] {
+			chips = append(chips, guilib.Badge(guilib.BadgeCfg{
+				Label:     a,
+				TextStyle: guilib.CurrentTheme().TextStyleDef,
+				Padding:   guilib.NoPadding,
+			}))
+		}
+		rows = append(rows, guilib.Row(guilib.ContainerCfg{
+			Sizing:  guilib.FillFit,
+			Spacing: guilib.SpacingSmall,
+			Content: chips,
 		}))
 	}
-	return guilib.Row(guilib.ContainerCfg{
+	return guilib.Column(guilib.ContainerCfg{
 		Sizing:  guilib.FillFit,
-		Spacing: guilib.SpacingSmall,
-		Content: chips,
+		Spacing: guilib.SpacingPx(4),
+		Content: rows,
 	})
 }
 
@@ -510,11 +524,12 @@ func detailCard(w *guilib.Window) guilib.View {
 		addText("父进程", "d-parent", parentText(d))
 	}
 
-	// 详情区 FillFill 跟随分割面板高度；垂直滚动处理长内容。
+	// 详情区 FillFill 跟随分割面板高度；ScrollVerticalOnly 禁横向滚动，
 	// 右侧多留 16px 给纵向滚动条，避免长文本被滚动条盖住。
 	return guilib.Column(guilib.ContainerCfg{
 		Sizing:     guilib.FillFill,
 		Scrollable: true,
+		ScrollMode: guilib.ScrollVerticalOnly,
 		ID:         "portsight-detail",
 		Padding:    guilib.NewPadding(12, 28, 12, 12),
 		Spacing:    guilib.SpacingPx(4),

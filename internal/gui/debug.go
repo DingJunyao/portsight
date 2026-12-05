@@ -54,7 +54,7 @@ func fakeUIState() *uiState {
 				Port: 8080, Protocol: core.TCP, PID: 22152,
 				ProcessName: "java.exe", User: "WIN-LVKVKG7DIAO\\STF-DJY", Addr: "0.0.0.0",
 			},
-			Addrs:      []string{"0.0.0.0", "::"},
+			Addrs:      []string{"0.0.0.0", "::", "127.0.0.1", "172.28.240.1", "172.28.128.1", "192.168.101.61", "198.18.0.1", "fe80::fa7c:b802:3766:66aa"},
 			Exe:        `C:\opt\jdk\jdk8u512-b09\bin\java.exe`,
 			Cmdline:    `java -Dserver.port=8080 -jar sre-mes.jar --spring.profiles.active=dev`,
 			StartTime:  time.UnixMilli(1764800000000),
