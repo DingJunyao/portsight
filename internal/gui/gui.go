@@ -33,7 +33,7 @@ func Run(version string) int {
 		guilib.SetTheme(t.WithPadding(false))
 	}
 	w := guilib.NewWindow(guilib.WindowCfg{
-		State:  &uiState{scope: scopeLabels[0], interval: intervalLabels[0]},
+		State:  &uiState{scope: scopeLabels[0], interval: intervalLabels[0], splitRatio: 0.6},
 		Title:  "portsight " + version,
 		Width:  980,
 		Height: 620,
@@ -65,6 +65,7 @@ type uiState struct {
 	selPort    uint16
 	selProto   core.Protocol
 	selAddr    string
+	splitRatio float32
 	detail     *core.ProcessDetail
 	detailErr  error
 	detailBusy bool
@@ -142,6 +143,7 @@ func mainView(w *guilib.Window) guilib.View {
 	query, scope, interval := s.query, s.scope, s.interval
 	all, loading, lerr := s.all, s.loading, s.err
 	selPID, selPort, selProto, selAddr := s.selPID, s.selPort, s.selProto, s.selAddr
+	splitRatio := s.splitRatio
 	killing, report := s.killing, s.report
 	s.mu.Unlock()
 
@@ -205,6 +207,14 @@ func mainView(w *guilib.Window) guilib.View {
 		Orientation: guilib.SplitterVertical,
 		HandleSize:  guilib.SomeF(14),
 		Collapsed:   collapsedState(selPID != 0),
+		// Ratio 必须显式回传：不设置时每帧可能按内容重算，拖动会被重置
+		Ratio: guilib.SomeF(splitRatio),
+		OnChange: func(ratio float32, _ guilib.SplitterCollapsed, ctx guilib.EventCtx) {
+			st := guilib.State[uiState](ctx.Window)
+			st.mu.Lock()
+			st.splitRatio = ratio
+			st.mu.Unlock()
+		},
 		First: guilib.SplitterPaneCfg{
 			Content: []guilib.View{guilib.Table(tableCfg)},
 			MinSize: 120,
