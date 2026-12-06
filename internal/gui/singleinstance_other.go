@@ -32,6 +32,11 @@ func tryAcquireSingleInstance() bool {
 	n, _ := f.ReadAt(data, 0)
 	if pid, perr := strconv.Atoi(strings.TrimSpace(string(data[:n]))); perr == nil && pid > 0 {
 		if instanceAlive(pid) {
+			// 声明接管者身份：提权重启的旧实例轮询到锁 pid 变化即让位退出
+			if err := f.Truncate(0); err == nil {
+				f.Seek(0, 0)
+				fmt.Fprintf(f, "%d", os.Getpid())
+			}
 			f.Close()
 			return false // 已有实例存活
 		}
@@ -49,6 +54,20 @@ func tryAcquireSingleInstance() bool {
 		}
 	}
 	return true // 持有文件句柄，进程退出时由系统回收
+}
+
+// lockHolderPid 读取锁文件中记录的持有者 pid；无锁文件/无 pid 返回 0。
+// 提权重启的旧实例轮询此值：变成新实例的 pid 即接管者就绪，旧实例让位。
+func lockHolderPid() int {
+	data, err := os.ReadFile(filepath.Join(os.TempDir(), "portsight-gui.lock"))
+	if err != nil {
+		return 0
+	}
+	pid, perr := strconv.Atoi(strings.TrimSpace(string(data)))
+	if perr != nil {
+		return 0
+	}
+	return pid
 }
 
 // instanceAlive 报告进程是否仍然存活。Linux 走 /proc 区分僵尸态：

@@ -23,6 +23,11 @@ import (
 const (
 	agentPollInterval = 300 * time.Millisecond
 	agentStartTimeout = 90 * time.Second
+	// relaunchGrace 提权重启的宽限期：认证框（lxpolkit）的生命周期与旧实例
+	// 绑定（旧实例让位时认证框会被连带关闭，真机树莓派 3 秒复现），宽限期内
+	// 旧窗口保持打开，用户有充足时间完成认证；期间认证被取消则保留旧窗口
+	// 并报错，可重试
+	relaunchGrace = 120 * time.Second
 )
 
 func init() {
@@ -222,70 +227,31 @@ func sessionEnvArgs(exe string) []string {
 }
 
 // relaunchElevatedUnix 以管理员权限重新启动 GUI（无参数 = GUI 模式）：
-// Linux sudo -n 优先（零弹窗）否则 pkexec，macOS osascript。
-// 只负责拉起（Start 不 Wait），原 GUI 实例在成功后自行关闭让位。
+// sudo -n 优先（免密 sudo 或凭据在缓存中时零弹窗直过），否则 pkexec——
+// 密码在系统认证对话框（lxpolkit）输入，不经软件层。
+// setsid 挂独立会话使认证框生命周期与旧实例解耦（真机树莓派：认证框随旧
+// 实例退出被连带关闭）；setsid/env 必须是绝对路径：pkexec 拒绝相对路径
+// （不弹框、直接以 127 退出，真机踩坑）。
 func relaunchElevatedUnix() error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		script := fmt.Sprintf("do shell script %q with administrator privileges",
-			"nohup "+strconv.Quote(exe+" --elevated-relaunch")+" >/dev/null 2>&1 &")
-		cmd = exec.Command("osascript", "-e", script)
-		if err := cmd.Start(); err != nil {
-			return fmt.Errorf("提权启动失败: %v", err)
-		}
-		return nil
-	case "linux":
-		// sudo -n 优先：免密 sudo 或凭据在缓存中时零弹窗直过；否则 pkexec
-		//（桌面需有 polkit 认证代理才弹认证框）。均经 env(1) 透传桌面会话
-		// 变量；用 setsid 挂独立会话——认证框生命周期与旧实例彻底解耦，
-		// 旧实例关闭不会连带关闭认证框（真机树莓派：认证框 3 秒即被关闭）。
-		// setsid/env 必须是绝对路径：pkexec 拒绝相对路径（不弹框、直接
-		// 以 127 退出，真机踩坑）
-		setsid, serr := exec.LookPath("setsid")
-		if serr != nil {
-			return fmt.Errorf("提权需要 setsid(util-linux): %v", serr)
-		}
-		launch, lerr := linuxElevateCommand(append([]string{setsid, "/usr/bin/env"},
-			sessionEnvArgs(exe)...))
-		if lerr != nil {
-			return lerr
-		}
-		cmd = launch
-	default:
-		return fmt.Errorf("平台 %s 暂不支持提权", runtime.GOOS)
+	setsid, serr := exec.LookPath("setsid")
+	if serr != nil {
+		return fmt.Errorf("提权需要 setsid(util-linux): %v", serr)
+	}
+	launch, lerr := linuxElevateCommand(append([]string{setsid, "/usr/bin/env"},
+		sessionEnvArgs(exe)...))
+	if lerr != nil {
+		return lerr
 	}
 	// 启动成功即返回（pkexec/lxpolkit 认证对话框在新会话里自行存活）：
 	// 旧实例随即关闭让位，用户完成认证后管理员窗口自动出现
-	// pkexec/setsid/env 的输出与错误落盘：GUI 进程没有终端可见 stderr，
-	// 失败时凭这份日志定位（/tmp/portsight-relaunch-<pid>.log）
-	logPath := filepath.Join(os.TempDir(), fmt.Sprintf("portsight-relaunch-%d.log", os.Getpid()))
-	if lf, lerr := os.Create(logPath); lerr == nil {
-		cmd.Stdout = lf
-		cmd.Stderr = lf
-	}
-	if err := cmd.Start(); err != nil {
+	if err := launch.Start(); err != nil {
 		return fmt.Errorf("提权启动失败: %v", err)
 	}
-	// 包装进程（pkexec）立刻退出 = 无可用授权（sudo 凭据不在缓存、桌面没有
-	// 正在运行的 polkit 认证代理，真机树莓派 sudo -k 后复现）：保留旧窗口
-	// 并报出可行路径，绝不静默让位（真机教训：静默失败 = 用户被晾住）。
-	// 包装进程存活超过宽限期 = 认证/新 GUI 进行中（pkexec/lxpolkit 常驻
-	// 等待 GUI 退出），旧实例随后关闭让位；诊断输出在 relaunch 日志里
-	waitCh := make(chan error, 1)
-	go func() { waitCh <- cmd.Wait() }()
-	select {
-	case <-waitCh:
-		return errors.New("提权启动未完成：当前没有可用的 sudo 授权，桌面也没有正在运行的 polkit 认证代理。" +
-			"请在终端执行 `sudo -v`（输入密码）后回来再次点击提权；" +
-			"或安装并启动认证代理（sudo apt install lxpolkit）后重试")
-	case <-time.After(3 * time.Second):
-		return nil
-	}
+	return nil
 }
 
 // runElevatedJobUnix 一次性文件模式（代理不可用时的兜底）：

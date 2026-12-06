@@ -56,6 +56,10 @@ func tryAcquireSingleInstance() bool {
 	return true
 }
 
+// lockHolderPid Windows 走互斥量单实例（无锁文件握手）：提权重启流程里
+// 旧实例在拉起成功后直接让位，无需轮询接管者。
+func lockHolderPid() int { return 0 }
+
 // focusExistingWindow 枚举顶层窗口，按标题前缀找到 portsight 主窗口并前置。
 func focusExistingWindow() {
 	cb := syscall.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {

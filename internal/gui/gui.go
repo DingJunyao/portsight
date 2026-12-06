@@ -3,6 +3,7 @@
 package gui
 
 import (
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -691,9 +692,9 @@ func showKillDialog(w *guilib.Window, occ core.Occupancy, path string) {
 }
 
 // confirmRelaunch 提权确认对话框：以管理员权限重新启动 GUI（GUI 提权策略，
-// ADR-0002 2026-12-06 第二次变更）。sudo 需要密码的平台在框内收集密码并经
-// sudo -S 提交（不依赖 pkexec/桌面 polkit 代理）。成功拉起后关闭当前
-// （非提升）实例，新实例会重试获取单实例锁；失败原因展示在结果区。
+// ADR-0002 2026-12-06 第二次变更）。密码只在系统认证对话框（lxpolkit/UAC/
+// osascript）输入，不经软件层。成功拉起后关闭当前（非提升）实例，新实例会
+// 重试获取单实例锁；失败原因展示在结果区。
 func confirmRelaunch(w *guilib.Window, reason string) {
 	w.Dialog(guilib.DialogCfg{
 		ID:         "relaunch-elevated",
@@ -746,7 +747,26 @@ func confirmRelaunch(w *guilib.Window, reason string) {
 									w.InvalidateLayout()
 									return
 								}
-								w.Close() // 成功拉起后关闭当前实例，让位给管理员实例
+								if runtime.GOOS != "linux" {
+									w.Close() // Windows：管理员实例已由 UAC 拉起，直接让位
+									return
+								}
+								// 切换时机：管理员实例改写单实例锁 pid 声明接管后，
+								// 本实例让位退出，管理员窗口随即显示；2 分钟未见接管
+								//（认证取消/密码错误等）则保留旧窗口并报告，可重试
+								deadline := time.Now().Add(2 * time.Minute)
+								for time.Now().Before(deadline) {
+									time.Sleep(300 * time.Millisecond)
+									if p := lockHolderPid(); p != 0 && p != os.Getpid() {
+										w.Close()
+										return
+									}
+								}
+								s := guilib.State[uiState](w)
+								s.mu.Lock()
+								s.report = []string{"提权未完成：未检测到管理员实例接管（认证取消或密码错误？）。旧窗口已保留，可重试。"}
+								s.mu.Unlock()
+								w.InvalidateLayout()
 							}()
 						},
 					}),
