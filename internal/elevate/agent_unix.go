@@ -198,16 +198,20 @@ func runElevatedDetailsUnix(ports []uint16) ([]core.ProcessDetail, error) {
 // sessionEnvWhitelist 透传给提权后 GUI 的桌面会话变量白名单：
 // sudo/pkexec 都会 env_reset，剥掉这些变量后 root 的 GUI 连不上显示服务，
 // 表现为「旧窗口关闭后新窗口不出现」（真机树莓派踩坑）。
+// PORTSIGHT_RELAUNCH_OLDPID 由 RelaunchElevated 显式追加：提权后的 GUI
+// 据此创建就绪标记文件，旧实例轮询到标记即让位（见 RelaunchReadyMarkerPath）。
 var sessionEnvWhitelist = []string{
 	"DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY",
 	"XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "LANG", "LC_ALL",
 	"GOGUI_RENDERER", "DBUS_SESSION_BUS_ADDRESS",
+	"PORTSIGHT_RELAUNCH_OLDPID",
 }
 
-// sessionEnvArgs 组装 env(1) 参数：白名单变量 + 目标程序 + 启动参数。
+// sessionEnvArgs 组装 env(1) 的白名单变量 + 就绪标记旧实例 pid
+// （PORTSIGHT_RELAUNCH_OLDPID，供提权后的 GUI 创建就绪标记文件）。
 // X11 且 XAUTHORITY 未显式设置时，补上发起用户主目录下的 .Xauthority，
 // 否则 root 的 X 客户端过不了认证。
-func sessionEnvArgs(exe string) []string {
+func sessionEnvArgs() []string {
 	want := make(map[string]bool, len(sessionEnvWhitelist))
 	for _, k := range sessionEnvWhitelist {
 		want[k] = true
@@ -223,7 +227,14 @@ func sessionEnvArgs(exe string) []string {
 			out = append(out, "XAUTHORITY="+filepath.Join(home, ".Xauthority"))
 		}
 	}
-	return append(out, exe, "--elevated-relaunch")
+	out = append(out, "PORTSIGHT_RELAUNCH_OLDPID="+strconv.Itoa(os.Getpid()))
+	return out
+}
+
+// mustAtoi 宽松解析 pid；失败返回 0（调用方对 0 视为无操作）。
+func mustAtoi(s string) int {
+	v, _ := strconv.Atoi(s)
+	return v
 }
 
 // relaunchElevatedUnix 以管理员权限重新启动 GUI（无参数 = GUI 模式）：
@@ -231,7 +242,15 @@ func sessionEnvArgs(exe string) []string {
 // 密码在系统认证对话框（lxpolkit）输入，不经软件层。
 // setsid 挂独立会话使认证框生命周期与旧实例解耦（真机树莓派：认证框随旧
 // 实例退出被连带关闭）；setsid/env 必须是绝对路径：pkexec 拒绝相对路径
-// （不弹框、直接以 127 退出，真机踩坑）。
+// （不弹框、直接以 127 退出，真机踩坑）。经 env(1) 向新实例传递
+// PORTSIGHT_RELAUNCH_OLDPID，供其创建就绪标记（见 NotifyRelaunchReady）。
+// relaunchElevatedUnix 以管理员权限重新启动 GUI（无参数 = GUI 模式）：
+// sudo -n 优先（免密 sudo 或凭据在缓存中时零弹窗直过），否则 pkexec——
+// 密码在系统认证对话框（lxpolkit）输入，不经软件层。
+// setsid 挂独立会话使认证框生命周期与旧实例解耦（真机树莓派：认证框随旧
+// 实例退出被连带关闭）；setsid/env 必须是绝对路径：pkexec 拒绝相对路径
+// （不弹框、直接以 127 退出，真机踩坑）。经 env(1) 向新实例传递
+// PORTSIGHT_RELAUNCH_OLDPID，供其创建就绪标记（见 NotifyRelaunchReady）。
 func relaunchElevatedUnix() error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -241,17 +260,81 @@ func relaunchElevatedUnix() error {
 	if serr != nil {
 		return fmt.Errorf("提权需要 setsid(util-linux): %v", serr)
 	}
-	launch, lerr := linuxElevateCommand(append([]string{setsid, "/usr/bin/env"},
-		sessionEnvArgs(exe)...))
-	if lerr != nil {
-		return lerr
+	envArgs := append([]string{setsid, "/usr/bin/env"},
+		append(sessionEnvArgs(), exe, "--elevated-relaunch")...)
+	var cmd *exec.Cmd
+	if sudoProbe() {
+		cmd = exec.Command("sudo", append([]string{"-n"}, envArgs...)...)
+	} else if isDesktopSession() {
+		// 桌面可能没有随会话自启的 polkit 认证代理（树莓派 lxpolkit 装了
+		// 未自启）：先以发起用户身份拉起 lxpolkit（setsid 独立会话，失败
+		// 忽略），再走 pkexec——密码在系统认证对话框输入，不经软件层
+		if lx, lxerr := exec.LookPath("lxpolkit"); lxerr == nil {
+			_ = exec.Command("setsid", lx).Start()
+			time.Sleep(600 * time.Millisecond) // 留出向 polkitd 注册的时间
+		}
+		cmd = exec.Command("pkexec", envArgs...)
+	} else {
+		return errors.New("提权需要管理员权限：请在终端执行 `sudo portsight` 启动 GUI")
 	}
-	// 启动成功即返回（pkexec/lxpolkit 认证对话框在新会话里自行存活）：
-	// 旧实例随即关闭让位，用户完成认证后管理员窗口自动出现
-	if err := launch.Start(); err != nil {
+	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("提权启动失败: %v", err)
 	}
-	return nil
+	// 诊断落盘（/tmp/portsight-relaunch-<pid>.log）：GUI 进程没有终端可见
+	// stderr，pkexec/setsid/env/管理员实例的输出与错误写到这里，失败时可查
+	logPath := filepath.Join(os.TempDir(), fmt.Sprintf("portsight-relaunch-%d.log", os.Getpid()))
+	if lf, lerr := os.Create(logPath); lerr == nil {
+		cmd.Stdout = lf
+		cmd.Stderr = lf
+	}
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- cmd.Wait() }()
+	// 等待切换信号（就绪标记出现 = 管理员 GUI 已启动并声明接管单实例锁）：
+	//   - 标记出现 → 返回 nil，旧实例立即关闭让位，管理员窗口随即显示
+	//     （「输完密码就切换」，无固定时限）
+	//   - 包装进程提前退出 = 认证取消/失败/目标不可执行 → 报错附日志尾部，
+	//     保留旧窗口可重试
+	//   - 超时（relaunchGrace 兜底）→ 报错附诊断日志路径
+	markerPath := relaunchReadyMarker(os.Getpid())
+	deadline := time.Now().Add(relaunchGrace)
+	for {
+		if _, err := os.Stat(markerPath); err == nil {
+			return nil
+		}
+		select {
+		case werr := <-waitCh:
+			excerpt := logTail(logPath, 200)
+			if excerpt == "" {
+				return fmt.Errorf("提权启动未完成: %v", werr)
+			}
+			return fmt.Errorf("提权启动未完成: %v（日志尾部: %s）", werr, excerpt)
+		default:
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("等待管理员实例上线超时（120 秒）。认证框未出现或已取消；诊断日志: %s", logPath)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// logTail 读取日志文件末尾至多 max 字节并去除首尾空白；读不到返回空串。
+func logTail(path string, max int64) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	offset := fi.Size() - max
+	if offset < 0 {
+		offset = 0
+	}
+	data := make([]byte, fi.Size()-offset)
+	n, _ := f.ReadAt(data, offset)
+	return strings.TrimSpace(string(data[:n]))
 }
 
 // runElevatedJobUnix 一次性文件模式（代理不可用时的兜底）：

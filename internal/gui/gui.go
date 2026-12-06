@@ -18,19 +18,18 @@ import (
 )
 
 // Run opens the main window and blocks until it is closed.
-// relaunchWait：提权重启出来的实例等待旧实例释放单实例锁后再获取
-// （最多 15 秒，见 --elevated-relaunch）；普通启动失败时聚焦已有窗口。
+// relaunchWait：提权重启出来的实例轮询等待旧实例退出释放单实例锁——
+// 不设超时：旧实例退出（含崩溃/被杀）后新实例立即接管显示；旧实例若
+// 异常驻留，用户可手动结束它，新实例随其退出立即接管。
+// 普通启动失败时聚焦已有窗口。
 func Run(version string, relaunchWait bool) int {
 	if relaunchWait {
-		deadline := time.Now().Add(15 * time.Second)
+		// 声明接管就绪：提权重启的旧实例轮询到就绪标记（按其 pid 命名）即
+		// 关闭让位，本实例随即接管单实例锁并显示窗口
+		elevate.NotifyRelaunchReady()
 		for {
 			if tryAcquireSingleInstance() {
 				break
-			}
-			if time.Now().After(deadline) {
-				// 仍被占用：聚焦已有窗口并退出（不该发生，防御性兜底）
-				AcquireSingleInstance()
-				return 0
 			}
 			time.Sleep(300 * time.Millisecond)
 		}
@@ -751,22 +750,23 @@ func confirmRelaunch(w *guilib.Window, reason string) {
 									w.Close() // Windows：管理员实例已由 UAC 拉起，直接让位
 									return
 								}
-								// 切换时机：管理员实例改写单实例锁 pid 声明接管后，
-								// 本实例让位退出，管理员窗口随即显示；2 分钟未见接管
-								//（认证取消/密码错误等）则保留旧窗口并报告，可重试
-								deadline := time.Now().Add(2 * time.Minute)
-								for time.Now().Before(deadline) {
+								// 切换时机（任一信号即让位）：管理员实例改写单实例锁
+								// pid 声明接管，或就绪标记文件出现。轮询不设超时：
+								// 认证框开着时旧窗口保持可用；认证取消则旧窗口保留、
+								// 可随时重试。锁 pid 活性检查保证旧实例退出（含崩溃/
+								// 被杀）后新实例立即接管，不会死锁
+								marker := elevate.RelaunchReadyMarkerPath(os.Getpid())
+								for {
 									time.Sleep(300 * time.Millisecond)
 									if p := lockHolderPid(); p != 0 && p != os.Getpid() {
 										w.Close()
 										return
 									}
+									if _, err := os.Stat(marker); err == nil {
+										w.Close()
+										return
+									}
 								}
-								s := guilib.State[uiState](w)
-								s.mu.Lock()
-								s.report = []string{"提权未完成：未检测到管理员实例接管（认证取消或密码错误？）。旧窗口已保留，可重试。"}
-								s.mu.Unlock()
-								w.InvalidateLayout()
 							}()
 						},
 					}),

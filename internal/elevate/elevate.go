@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strconv"
 
 	"portsight/internal/core"
 )
@@ -87,6 +89,35 @@ func RunAsHint(command string) string {
 		return fmt.Sprintf("提示: 完整信息需要管理员权限，请以管理员身份运行 `%s` 获取", command)
 	}
 	return fmt.Sprintf("提示: 完整信息需要管理员权限，可运行 `sudo %s` 获取", command)
+}
+
+// relaunchReadyMarker 提权重启就绪标记文件路径（按旧实例 pid 区分）。
+func relaunchReadyMarker(oldPid int) string {
+	return filepath.Join(os.TempDir(), fmt.Sprintf("portsight-relaunch-ready-%d", oldPid))
+}
+
+// RelaunchReadyMarkerPath 提权重启就绪标记文件路径（按旧实例 pid 区分）。
+// 管理员实例启动后创建，旧实例轮询到即关闭让位。
+func RelaunchReadyMarkerPath(oldPid int) string {
+	return relaunchReadyMarker(oldPid)
+}
+
+// NotifyRelaunchReady 创建提权重启就绪标记（管理员实例侧）。仅 Linux 生效：
+// 标记按 PORTSIGHT_RELAUNCH_OLDPID 环境变量（旧实例 pid，由 relaunch 经
+// env(1) 透传）命名；旧实例轮询到标记即让位退出，管理员实例接管单实例锁。
+// 非 Linux 或缺环境变量时为无操作。
+func NotifyRelaunchReady() {
+	if runtime.GOOS != "linux" {
+		return
+	}
+	old := os.Getenv("PORTSIGHT_RELAUNCH_OLDPID")
+	pid, err := strconv.Atoi(old)
+	if err != nil || pid <= 0 {
+		return
+	}
+	if f, err := os.Create(relaunchReadyMarker(pid)); err == nil {
+		f.Close()
+	}
 }
 
 // ExecuteJob 提权子进程入口：读取任务、执行、写出结果文件。
