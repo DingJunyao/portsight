@@ -57,6 +57,17 @@ func intervalFromLabel(s string) time.Duration {
 	}
 }
 
+// hasBlockedEntry 列表中是否存在需提权条目（进程名或用户当前权限读不出）。
+// GUI 据此判断「没看到全部信息」，决定是否显示提权按钮。
+func hasBlockedEntry(entries []core.Occupancy) bool {
+	for _, o := range entries {
+		if o.NeedsElevation {
+			return true
+		}
+	}
+	return false
+}
+
 // statusText 状态栏三态文案：空态/加载/出错/计数。
 func statusText(total, shown int, loading bool, err error) string {
 	switch {

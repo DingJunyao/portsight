@@ -163,6 +163,14 @@ func (t *Terminator) killOne(tg Occupancy, opts TerminateOptions) TerminateResul
 		}
 	}
 	if err := t.killer.Force(tg.PID); err != nil {
+		// 强杀信号与进程自行退出存在竞态（优雅信号可能刚好生效）：
+		// 报错时复查一次存活，进程已消失按已结束报告，不误报失败。
+		if !t.killer.Alive(tg.PID) {
+			res.Killed = true
+			res.Graceful = true
+			res.Note = "进程在终止过程中退出"
+			return res
+		}
 		res.Err = err
 		return res
 	}

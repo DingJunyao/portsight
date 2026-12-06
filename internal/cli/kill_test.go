@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,12 @@ import (
 	"portsight/internal/core"
 	"portsight/internal/elevate"
 )
+
+// TestMain 把管理员判定钉成「非管理员」：CLI 测试的提权分流不依赖运行身份。
+func TestMain(m *testing.M) {
+	core.CurrentIsAdmin = func() bool { return false }
+	os.Exit(m.Run())
+}
 
 type ktKiller struct {
 	alive      bool
@@ -49,12 +56,19 @@ type ktTable struct{ rows []core.SocketRow }
 
 func (t *ktTable) Read() ([]core.SocketRow, error) { return t.rows, nil }
 
-type ktProc struct{}
+type ktProc struct {
+	user string // 非空时覆盖属主用户（模拟其他用户的进程）
+}
 
 const testGraceTimeout = 10 * time.Millisecond
 
-func (ktProc) Name(int32) (string, error)      { return "node", nil }
-func (ktProc) User(int32) (string, error)      { return "me", nil }
+func (ktProc) Name(int32) (string, error) { return "node", nil }
+func (p ktProc) User(int32) (string, error) {
+	if p.user != "" {
+		return p.user, nil
+	}
+	return "me", nil
+}
 func (ktProc) Exe(int32) (string, error)       { return `C:\node.exe`, nil }
 func (ktProc) Cmdline(int32) (string, error)   { return "node server.js", nil }
 func (ktProc) CreateTime(int32) (int64, error) { return 1764800000000, nil }
@@ -267,16 +281,44 @@ func elevatedDeps(k *ktKiller) killDeps {
 	}
 }
 
-func swapRunElevatedKill(t *testing.T, fn func([]uint16) (core.TerminateReport, error)) {
+// unknownIdentityDeps 构造“身份未知”目标（PID 0，Linux 普通用户典型态）。
+func unknownIdentityDeps(k *ktKiller, in io.Reader, isTTY bool) (killDeps, *bytes.Buffer, *bytes.Buffer) {
+	tbl := &ktTable{rows: []core.SocketRow{
+		{Protocol: core.TCP, LocalAddr: "127.0.0.1", LocalPort: 11434, State: "LISTEN", PID: 0},
+	}}
+	k.tbl = tbl
+	lister := core.NewLister(tbl, ktProc{}, "ding")
+	out, errW := &bytes.Buffer{}, &bytes.Buffer{}
+	d := killDeps{
+		lister:       lister,
+		terminator:   core.NewTerminator(k, lister),
+		in:           in,
+		isTTY:        isTTY,
+		out:          out,
+		errW:         errW,
+		graceTimeout: testGraceTimeout,
+		forceTimeout: testGraceTimeout,
+	}
+	return d, out, errW
+}
+
+func swapRunElevatedKill(t *testing.T, fn func([]core.Occupancy) (core.TerminateReport, error)) {
 	t.Helper()
 	old := elevate.RunElevatedKill
 	elevate.RunElevatedKill = fn
 	t.Cleanup(func() { elevate.RunElevatedKill = old })
 }
 
+func swapRunElevatedDetails(t *testing.T, fn func([]uint16) ([]core.ProcessDetail, error)) {
+	t.Helper()
+	old := elevate.RunElevatedDetails
+	elevate.RunElevatedDetails = fn
+	t.Cleanup(func() { elevate.RunElevatedDetails = old })
+}
+
 func TestKillElevatedScriptRefusesWithoutYes(t *testing.T) {
 	called := false
-	swapRunElevatedKill(t, func([]uint16) (core.TerminateReport, error) {
+	swapRunElevatedKill(t, func([]core.Occupancy) (core.TerminateReport, error) {
 		called = true
 		return core.TerminateReport{}, nil
 	})
@@ -298,9 +340,9 @@ func TestKillElevatedScriptRefusesWithoutYes(t *testing.T) {
 }
 
 func TestKillElevatedWithYesCallsElevated(t *testing.T) {
-	var gotPorts []uint16
-	swapRunElevatedKill(t, func(ports []uint16) (core.TerminateReport, error) {
-		gotPorts = ports
+	var gotTargets []core.Occupancy
+	swapRunElevatedKill(t, func(targets []core.Occupancy) (core.TerminateReport, error) {
+		gotTargets = targets
 		rep := core.TerminateReport{
 			Results: []core.TerminateResult{{PID: 100, ProcessName: "node", Killed: true}},
 			Recheck: []core.PortRecheck{{Port: 8080, Released: true}},
@@ -313,13 +355,163 @@ func TestKillElevatedWithYesCallsElevated(t *testing.T) {
 	if code != 0 {
 		t.Errorf("elevated with --yes should succeed, exit=%d out=%s", code, d.out.(*bytes.Buffer).String())
 	}
-	if len(gotPorts) != 1 || gotPorts[0] != 8080 {
-		t.Errorf("elevated ports wrong: %v", gotPorts)
+	if len(gotTargets) != 1 || gotTargets[0].Port != 8080 || gotTargets[0].PID != 100 {
+		t.Errorf("elevated targets wrong: %+v", gotTargets)
 	}
 	if !strings.Contains(d.out.(*bytes.Buffer).String(), "已结束") {
 		t.Errorf("report missing: %s", d.out.(*bytes.Buffer).String())
 	}
 	if len(k.graced)+len(k.forced) != 0 {
 		t.Error("elevated path must not run local terminator")
+	}
+}
+
+// TestKillUnknownIdentityScriptRefuses：PID 0 在脚本模式无 --yes 时必须拒绝，
+// 不得把 PID 0 当成目标（2026-12-06 反馈：PID 0 很危险）。
+func TestKillUnknownIdentityScriptRefuses(t *testing.T) {
+	killed := false
+	swapRunElevatedKill(t, func([]core.Occupancy) (core.TerminateReport, error) {
+		killed = true
+		return core.TerminateReport{}, nil
+	})
+	resolved := false
+	swapRunElevatedDetails(t, func([]uint16) ([]core.ProcessDetail, error) {
+		resolved = true
+		return nil, nil
+	})
+	k := &ktKiller{alive: true}
+	d, _, errW := unknownIdentityDeps(k, nil, false)
+	code := runKillWith(d, []string{"11434"})
+	if code != 1 {
+		t.Errorf("unknown identity in script mode must refuse, exit=%d", code)
+	}
+	if !strings.Contains(errW.String(), "管理员权限") {
+		t.Errorf("refusal must mention elevation: %s", errW.String())
+	}
+	if killed || resolved {
+		t.Error("must not elevate without --yes")
+	}
+	if len(k.graced)+len(k.forced) != 0 {
+		t.Error("must not touch PID 0 locally")
+	}
+}
+
+// TestKillUnknownIdentityTTYResolvesThenConfirms：交互模式先提权识别身份，
+// 再以真实 PID 确认，最后提权执行；全程不得出现“结束 PID 0”。
+func TestKillUnknownIdentityTTYResolvesThenConfirms(t *testing.T) {
+	var gotTargets []core.Occupancy
+	swapRunElevatedKill(t, func(targets []core.Occupancy) (core.TerminateReport, error) {
+		gotTargets = targets
+		return core.TerminateReport{
+			Results: []core.TerminateResult{{PID: 1021, ProcessName: "ollama", Killed: true, Graceful: true}},
+			Recheck: []core.PortRecheck{{Port: 11434, Released: true}},
+		}, nil
+	})
+	var gotPorts []uint16
+	swapRunElevatedDetails(t, func(ports []uint16) ([]core.ProcessDetail, error) {
+		gotPorts = ports
+		return []core.ProcessDetail{{
+			Occupancy: core.Occupancy{Port: 11434, Protocol: core.TCP, PID: 1021, ProcessName: "ollama", User: "ollama", Addr: "127.0.0.1"},
+			Exe:       "/usr/local/bin/ollama", Cmdline: "/usr/local/bin/ollama serve",
+		}}, nil
+	})
+	k := &ktKiller{alive: true}
+	d, out, _ := unknownIdentityDeps(k, strings.NewReader("y\ny\n"), true)
+	code := runKillWith(d, []string{"11434"})
+	if code != 0 {
+		t.Errorf("exit=%d out=%s", code, out.String())
+	}
+	if len(gotPorts) != 1 || gotPorts[0] != 11434 {
+		t.Errorf("resolve ports wrong: %v", gotPorts)
+	}
+	if len(gotTargets) != 1 || gotTargets[0].PID != 1021 || gotTargets[0].Port != 11434 {
+		t.Errorf("kill targets must carry confirmed PID+port, got %+v", gotTargets)
+	}
+	if strings.Contains(out.String(), "PID 0") {
+		t.Errorf("output must never offer PID 0:\n%s", out.String())
+	}
+	for _, want := range []string{"PID 1021", "ollama", "/usr/local/bin/ollama", "已结束", "已释放"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output missing %q:\n%s", want, out.String())
+		}
+	}
+	if len(k.graced)+len(k.forced) != 0 {
+		t.Error("unknown identity must not be killed locally")
+	}
+}
+
+// TestKillUnknownIdentityDeclineResolve：拒绝提权识别时干净退出，不产生任何终止。
+func TestKillUnknownIdentityDeclineResolve(t *testing.T) {
+	called := false
+	swapRunElevatedKill(t, func([]core.Occupancy) (core.TerminateReport, error) {
+		called = true
+		return core.TerminateReport{}, nil
+	})
+	swapRunElevatedDetails(t, func([]uint16) ([]core.ProcessDetail, error) {
+		t.Error("declined resolve must not elevate")
+		return nil, nil
+	})
+	k := &ktKiller{alive: true}
+	d, out, _ := unknownIdentityDeps(k, strings.NewReader("n\n"), true)
+	if code := runKillWith(d, []string{"11434"}); code != 1 {
+		t.Errorf("declined resolve should exit 1, got %d out=%s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "已取消") {
+		t.Errorf("decline must be reported: %s", out.String())
+	}
+	if called {
+		t.Error("declined flow must not kill")
+	}
+}
+
+// TestKillUnknownIdentityWithYesStillConfirmsPID：--yes 跳过交互但必须先识别
+// 身份再执行，提权目标里不允许出现 PID 0。
+func TestKillUnknownIdentityWithYesStillConfirmsPID(t *testing.T) {
+	var gotTargets []core.Occupancy
+	swapRunElevatedKill(t, func(targets []core.Occupancy) (core.TerminateReport, error) {
+		gotTargets = targets
+		return core.TerminateReport{}, nil
+	})
+	swapRunElevatedDetails(t, func([]uint16) ([]core.ProcessDetail, error) {
+		return []core.ProcessDetail{{
+			Occupancy: core.Occupancy{Port: 11434, Protocol: core.TCP, PID: 1021, ProcessName: "ollama"},
+		}}, nil
+	})
+	k := &ktKiller{alive: true}
+	d, out, _ := unknownIdentityDeps(k, nil, false)
+	if code := runKillWith(d, []string{"--yes", "11434"}); code != 0 {
+		t.Errorf("exit=%d out=%s", code, out.String())
+	}
+	if len(gotTargets) != 1 || gotTargets[0].PID != 1021 {
+		t.Errorf("--yes must still resolve identity first, got %+v", gotTargets)
+	}
+	if strings.Contains(out.String(), "PID 0") {
+		t.Errorf("PID 0 must never appear as kill target:\n%s", out.String())
+	}
+}
+
+// TestKillAdminOtherUserDirectPath：管理员（sudo/root）视角下其他用户的进程
+// 不再标记需提权，走本地确认直杀路径（2026-12-06 反馈：sudo 下不该弹 UAC）。
+func TestKillAdminOtherUserDirectPath(t *testing.T) {
+	old := core.CurrentIsAdmin
+	core.CurrentIsAdmin = func() bool { return true }
+	t.Cleanup(func() { core.CurrentIsAdmin = old })
+
+	elevatedCalled := false
+	swapRunElevatedKill(t, func([]core.Occupancy) (core.TerminateReport, error) {
+		elevatedCalled = true
+		return core.TerminateReport{}, nil
+	})
+	k := &ktKiller{alive: true, dieOnGrace: true}
+	d := elevatedDeps(k)
+	code := runKillWith(d, []string{"--yes", "8080"})
+	if code != 0 {
+		t.Errorf("admin direct kill should succeed, exit=%d", code)
+	}
+	if elevatedCalled {
+		t.Error("admin must not go through elevation")
+	}
+	if len(k.graced) != 1 {
+		t.Errorf("admin must terminate locally, graced=%v", k.graced)
 	}
 }

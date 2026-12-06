@@ -1,7 +1,8 @@
+//go:build !(darwin && amd64)
+
 package gui
 
 import (
-	"runtime"
 	"time"
 
 	guilib "github.com/go-gui-org/go-gui/gui"
@@ -12,7 +13,13 @@ import (
 // DebugWindow 构造与 Run 相同配置（主题/字体/hinting）的窗口，并注入一份
 // fake 选中详情，供离线渲染视觉调试（cmd/guismoke）使用。
 func DebugWindow(version string) *guilib.Window {
-	applyDebugTheme()
+	return DebugWindowStyle(version, "")
+}
+
+// DebugWindowStyle 按指定主题样式（windows/macos/gnome，空串按宿主平台）
+// 构造调试窗口：软渲染无原生平台，不跟随系统明暗，直接钉住浅色主题。
+func DebugWindowStyle(version, style string) *guilib.Window {
+	applyThemeStyle(style)
 	s := fakeUIState()
 	return guilib.NewWindow(guilib.WindowCfg{
 		State:             s,
@@ -26,25 +33,16 @@ func DebugWindow(version string) *guilib.Window {
 	})
 }
 
-func applyDebugTheme() {
-	if t, ok := guilib.ThemeGet("windows"); ok {
-		if runtime.GOOS == "windows" {
-			cfg := t.Cfg
-			cfg.TextStyleDef.Family = "Microsoft YaHei UI"
-			t = guilib.ThemeMaker(cfg)
-		}
-		guilib.SetTheme(t.WithPadding(false))
-	}
-}
-
 func fakeUIState() *uiState {
 	return &uiState{
 		scope:    scopeLabels[0],
 		interval: intervalLabels[0],
 		all: []core.Occupancy{
-			{Port: 138, Protocol: core.UDP, PID: 4, ProcessName: "System", User: "SYSTEM", Addr: "172.28.128.1"},
+			// 需提权条目：冒烟里驱动「提权查看全部信息」按钮与行内标记
+			{Port: 138, Protocol: core.UDP, PID: 4, ProcessName: "?", User: "?", Addr: "172.28.128.1", NeedsElevation: true},
 			{Port: 8080, Protocol: core.TCP, PID: 22152, ProcessName: "java.exe", User: "WIN-LVKVKG7DIAO\\STF-DJY", Addr: "0.0.0.0"},
 		},
+		hasSel:   true,
 		selPID:   22152,
 		selPort:  8080,
 		selProto: core.TCP,

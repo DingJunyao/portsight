@@ -64,6 +64,21 @@ func TestIntervalFromLabel(t *testing.T) {
 	}
 }
 
+func TestHasBlockedEntry(t *testing.T) {
+	// 全部条目可读：不算「没看到全部信息」
+	if hasBlockedEntry(sampleEntries()) {
+		t.Error("clean entries should not need elevation")
+	}
+	// 存在进程名/用户读不出的条目：需要提权
+	blocked := append(sampleEntries(), core.Occupancy{Port: 138, PID: 4, ProcessName: "?", User: "?", NeedsElevation: true})
+	if !hasBlockedEntry(blocked) {
+		t.Error("blocked entry should need elevation")
+	}
+	if hasBlockedEntry(nil) {
+		t.Error("empty list should not need elevation")
+	}
+}
+
 func TestStatusText(t *testing.T) {
 	if s := statusText(0, 0, false, nil); s != "无占用" {
 		t.Errorf("empty: %q", s)

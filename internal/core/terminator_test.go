@@ -59,7 +59,7 @@ func (m *mutTable) Read() ([]SocketRow, error) {
 	return out, nil
 }
 
-func killTestTerminator(k *fakeKiller) *Terminator {
+func killTestTerminator(k TerminatorImpl) *Terminator {
 	table := fakeTable{rows: []fakeRow{
 		{TCP, "0.0.0.0", 8080, "LISTEN", 100},
 		{TCP, "::", 8080, "LISTEN", 100},
@@ -98,6 +98,29 @@ func TestTerminateForceAfterGraceTimeout(t *testing.T) {
 	}
 	if len(k.graced) != 1 || len(k.forced) != 1 {
 		t.Errorf("grace then force expected: graced=%v forced=%v", k.graced, k.forced)
+	}
+}
+
+// forceErrKiller：Force 报错且目标随后自行退出（taskkill 与退出竞跑的竞态）。
+type forceErrKiller struct {
+	fakeKiller
+}
+
+func (f *forceErrKiller) Force(pid int32) error {
+	f.die()
+	return errors.New("exit status 128")
+}
+
+func TestTerminateForceRaceReportsKilled(t *testing.T) {
+	k := &forceErrKiller{fakeKiller{alive: true}}
+	rep := killTestTerminator(k).Terminate(
+		[]Occupancy{{Port: 8080, Protocol: TCP, PID: 100, ProcessName: "node"}}, fastOpts())
+	r := rep.Results[0]
+	if !r.Killed || r.Err != nil {
+		t.Errorf("force race with self-exit must report killed, got %+v", r)
+	}
+	if r.Note == "" {
+		t.Errorf("race kill must note the self-exit: %+v", r)
 	}
 }
 

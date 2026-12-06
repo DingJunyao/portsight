@@ -31,15 +31,19 @@ jobs:
             out: portsight
             ldflags: '-s -w'
             native: false
+          # macOS GUI 仅支持 arm64（go-gui v0.101 框架限制，Intel Mac 不支持）；
+          # darwin/amd64 产物为 CLI-only（GUI 启动时给出明确指引）
           - os: macos-latest
             goarch: arm64
             out: portsight
             ldflags: '-s -w'
             native: true
+            app: true
           - os: macos-latest
             goarch: amd64
             out: portsight
             ldflags: '-s -w'
+            # runner 是 arm64 机器，amd64 目标只交叉编译验证，不跑本地测试/冒烟
             native: false
     runs-on: ${{ matrix.os }}
     steps:
@@ -66,6 +70,35 @@ jobs:
             -ldflags "${{ matrix.ldflags }} -X main.version=${VERSION}" \
             -o "dist/${{ matrix.out }}" .
 
+      # macOS arm64 追加最小 .app 包：双击启动经 LaunchServices，不再拖出终端窗口；
+      # 裸二进制保留给 CLI 用户（从终端运行时终端窗口本就会保留，属正常行为）。
+      - name: Bundle macOS app
+        if: matrix.app
+        shell: bash
+        run: |
+          mkdir -p "dist/Portsight.app/Contents/MacOS" "dist/Portsight.app/Contents/Resources"
+          cp "dist/${{ matrix.out }}" "dist/Portsight.app/Contents/MacOS/portsight"
+          cat > "dist/Portsight.app/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Portsight</string>
+            <key>CFBundleDisplayName</key><string>Portsight</string>
+            <key>CFBundleIdentifier</key><string>io.portsight.app</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundleExecutable</key><string>portsight</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          printf 'APPL????' > "dist/Portsight.app/Contents/PkgInfo"
+          cd dist && zip -qry portsight-macos-arm64-app.zip Portsight.app && cd ..
+
       - name: Test
         if: matrix.native
         shell: bash
@@ -91,6 +124,9 @@ jobs:
         run: |
           cd dist
           sha256sum "${{ matrix.out }}" > "${{ matrix.out }}.sha256" || shasum -a 256 "${{ matrix.out }}" > "${{ matrix.out }}.sha256"
+          if [ -f portsight-macos-arm64-app.zip ]; then
+            sha256sum portsight-macos-arm64-app.zip > portsight-macos-arm64-app.zip.sha256 || shasum -a 256 portsight-macos-arm64-app.zip > portsight-macos-arm64-app.zip.sha256
+          fi
 
       - uses: actions/upload-artifact@v4
         with:

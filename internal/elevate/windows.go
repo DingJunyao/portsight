@@ -53,10 +53,20 @@ type shellExecuteInfo struct {
 func init() {
 	RunElevatedKill = runElevatedKillWindows
 	RunElevatedDetails = runElevatedDetailsWindows
+	RunElevatedList = runElevatedListWindows
 }
 
-func runElevatedKillWindows(ports []uint16) (core.TerminateReport, error) {
-	result, err := runElevatedJob(Job{Action: "kill", Ports: ports})
+// jobTargets 把原进程确认过的目标转成任务载荷（只带 PID + 端口）。
+func jobTargets(targets []core.Occupancy) []JobTarget {
+	out := make([]JobTarget, 0, len(targets))
+	for _, tg := range targets {
+		out = append(out, JobTarget{PID: tg.PID, Port: tg.Port})
+	}
+	return out
+}
+
+func runElevatedKillWindows(targets []core.Occupancy) (core.TerminateReport, error) {
+	result, err := runElevatedJob(Job{Action: "kill", Targets: jobTargets(targets)})
 	if err != nil {
 		return core.TerminateReport{}, err
 	}
@@ -69,8 +79,8 @@ func runElevatedKillWindows(ports []uint16) (core.TerminateReport, error) {
 	return core.TerminateReport{}, nil
 }
 
-func runElevatedDetailsWindows(port uint16) ([]core.ProcessDetail, error) {
-	result, err := runElevatedJob(Job{Action: "details", Ports: []uint16{port}})
+func runElevatedDetailsWindows(ports []uint16) ([]core.ProcessDetail, error) {
+	result, err := runElevatedJob(Job{Action: "details", Ports: ports})
 	if err != nil {
 		return nil, err
 	}
@@ -78,6 +88,17 @@ func runElevatedDetailsWindows(port uint16) ([]core.ProcessDetail, error) {
 		return nil, errors.New(result.Err)
 	}
 	return result.Details, nil
+}
+
+func runElevatedListWindows(scope core.Scope) ([]core.Occupancy, error) {
+	result, err := runElevatedJob(Job{Action: "list", Scope: int(scope)})
+	if err != nil {
+		return nil, err
+	}
+	if result.Err != "" {
+		return nil, errors.New(result.Err)
+	}
+	return result.Occupancies, nil
 }
 
 // runElevatedJob 以 runas 方式拉起自身副本执行任务，阻塞至子进程退出并回读结果。

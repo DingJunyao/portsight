@@ -154,9 +154,36 @@ func (l *Lister) Info(port uint16) ([]ProcessDetail, error) {
 	return out, nil
 }
 
+// InfoMulti 一次下钻多个端口，按传入顺序合并详情。
+// 提权副本用一次授权完成多端口查询，避免逐端口弹授权框。
+func (l *Lister) InfoMulti(ports []uint16) ([]ProcessDetail, error) {
+	out := make([]ProcessDetail, 0, len(ports))
+	for _, p := range ports {
+		d, err := l.Info(p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d...)
+	}
+	return out, nil
+}
+
 // occupy 补全进程信息并给出提权初判。
+// 「需提权」的含义是"当前权限认不出或动不了这个进程"：
+//   - PID 无从得知（Linux 普通用户扫不出他人进程的 inode 归属）→ 必须提权识别；
+//   - 进程名/用户读不到 → 必须提权；
+//   - 属主不是自己 → 仅在当前进程没有管理员权限时才需提权
+//     （root/提升后的 portsight 可以直接操作其他用户的进程）。
 func (l *Lister) occupy(r SocketRow) Occupancy {
 	o := Occupancy{Port: r.LocalPort, Protocol: r.Protocol, PID: r.PID, Addr: r.LocalAddr}
+	if r.PID <= 0 {
+		// 套接字表拿不到属主 PID：先标记需提权，身份留给提权后的 info/kill 补全。
+		o.PID = 0
+		o.ProcessName = "?"
+		o.User = "?"
+		o.NeedsElevation = true
+		return o
+	}
 	name, nerr := l.proc.Name(r.PID)
 	usr, uerr := l.proc.User(r.PID)
 	if nerr != nil || name == "" {
@@ -170,7 +197,7 @@ func (l *Lister) occupy(r SocketRow) Occupancy {
 		o.NeedsElevation = true
 	} else {
 		o.User = usr
-		if !strings.EqualFold(lastSegment(usr), l.me) {
+		if !CurrentIsAdmin() && !strings.EqualFold(lastSegment(usr), l.me) {
 			o.NeedsElevation = true
 		}
 	}

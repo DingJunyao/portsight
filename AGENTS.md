@@ -11,7 +11,7 @@ portsight：跨平台端口占用查看与进程结束工具。单二进制（�
 - `internal/core`：内核接缝——`List`/`Info`/`Terminate`、拒杀规则 `RefuseReason`、报告渲染 `ReportLines`；平台差异（套接字枚举/信号/taskkill）隔离在内核内。
 - `internal/gui`：go-gui 主界面（表格/详情/分割条/提权 UI）；`internal/elevate`：提权链路（Windows runas + UAC，Linux pkexec/sudo，macOS osascript）。
 - `cmd/guismoke`：soft 后端离线渲染 PNG，排版调试不依赖真窗口。
-- `docs/adr/`：架构决策（0001 技术栈、0002 遇障提权、0003 先优雅后强杀、0004 go-gui）；`docs/specs/`：需求规格（20 条用户故事）；`.scratch/portsight/tickets/`：任务票；`CONTEXT.md`：术语表。
+- `docs/adr/`：架构决策（0001 技术栈、0002 遇障提权、0003 先优雅后强杀、0004 go-gui、0005 平台原生观感）；`docs/specs/`：需求规格（24 条用户故事）；`.scratch/portsight/tickets/`：任务票；`CONTEXT.md`：术语表。
 
 ## 任务处理
 
@@ -32,6 +32,11 @@ portsight：跨平台端口占用查看与进程结束工具。单二进制（�
 
 ## go-gui 框架要点（v0.101.0，踩坑记录）
 
+- darwin/amd64 链接期即报 `macOS_requires_arm64__Intel_Macs_are_not_supported`：Intel Mac 不支持，`internal/gui` 与 `cmd/guismoke` 以 `!(darwin && amd64)` 标签排除，平台只留 CLI。
+- Linux 框架在「EGL 能打开但建 GL 3.3 core 上下文失败」时（树莓派等 SBC）不会自动降级，而是窗口初始化失败直接退出：`renderer_linux_arm64.go` 在 arm64 默认置 `GOGUI_RENDERER=soft`（用户显式设置时尊重用户）。
+- `backend.Run` 遇 GPU 上下文失败会 `os.Exit(1)`，应用层捕获不到；渲染问题只能在调 `backend.Run` 之前用环境变量规避。
+- `Window.Dialog` 支持事件路径之外的调用方（worker/QueueCommand），在 goroutine 里弹确认框是安全的。
+- 平台观感走 go-gui 内置平台预设主题对（`windows`/`macos`/`gnome` + 各自 `-dark`），`gui.Run` 按 GOOS 选择并 `FollowSystemAppearance` 跟随系统明暗（ADR-0005）；不要写死单一主题名。Windows 宿主必须钉微软雅黑 UI（默认字体不含中文），跟随系统明暗要在 `backend.Run` 之前调用才有首帧正确的标题栏明暗。
 - 主题默认给容器加 12px padding：必须 `SetTheme(t.WithPadding(false))`，否则每个 Row 被撑到 ~42px；控件（Input/Select/Button/Dialog）需各自显式 `Padding` 恢复盒子外观。
 - 表格列宽 = Value 文本测量宽：`ColumnWidthDefault` 不参与测量，`ColumnWidthMin` 是唯一地板（均分地板会导致恒出横向滚动条）；逐列权重用尾随空格撑测量宽实现（`padCell`）。
 - Splitter：`Ratio` 必须每帧从状态回传（`OnChange` 存回），否则拖动被重置；`Orientation: SplitterVertical` 为上下分割；未选中时用 `Collapsed: SplitterCollapseSecond` 折叠详情面板。
@@ -50,8 +55,10 @@ CGO_ENABLED=0 go build -ldflags "-s -w -H windowsgui -X main.version=<版本>" -
 # 测试（全平台纯 Go）
 CGO_ENABLED=0 go test ./...
 
-# 交叉编译验证（Linux amd64/arm64、macOS arm64 均需通过）
+# 交叉编译验证（Windows、Linux amd64/arm64、macOS arm64 全功能；
+# macOS amd64 为 CLI-only——go-gui 框架不支持 Intel Mac，GUI 需编译通过且启动给出指引）
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /dev/null .
+CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build ./...
 
 # GUI 离线渲染调试（输出 PNG 到指定路径）
 go run ./cmd/guismoke <out.png>
@@ -85,5 +92,5 @@ go run ./cmd/guismoke <out.png>
 以下资料只在触发条件成立时读取，不预加载：
 
 - 改动内核接缝或平台差异实现前：读 `docs/adr/0001`（技术栈背景）、`docs/adr/0002`（提权策略）、`docs/adr/0003`（终止策略）、`docs/adr/0004`（GUI 框架）。
-- 需求或验收有歧义时：读 `docs/specs/2026-12-04-portsight-v1.md`（20 条用户故事）与 `CONTEXT.md`（占用、提权、下钻等术语定义）。
+- 需求或验收有歧义时：读 `docs/specs/2026-12-04-portsight-v1.md`（24 条用户故事）与 `CONTEXT.md`（占用、提权、下钻等术语定义）。
 - 排版/样式问题：先 `go run ./cmd/guismoke` 离线渲染定位，再改代码；go-gui 框架细节优先查模块缓存内源码（`go env GOMODCACHE` 下 `go-gui-org/go-gui@v0.101.0`）与官方 `examples/`。

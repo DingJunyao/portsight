@@ -47,7 +47,7 @@ func renderList(entries []core.Occupancy) string {
 	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "端口\t协议\t进程名\tPID\t用户\t监听地址")
 	for _, o := range entries {
-		fmt.Fprintf(w, "%d\t%s\t%s\t%d\t%s\t%s\n", o.Port, o.Protocol, cliName(o.ProcessName, o.NeedsElevation), o.PID, o.User, o.Addr)
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\n", o.Port, o.Protocol, cliName(o.ProcessName, o.NeedsElevation), pidCell(o.PID), o.User, o.Addr)
 	}
 	w.Flush()
 	return b.String()
@@ -59,11 +59,19 @@ func renderVerbose(rows []core.VerboseRow) string {
 	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "端口\t协议\t进程名\tPID\t用户\t监听地址\t路径\t命令行")
 	for _, r := range rows {
-		fmt.Fprintf(w, "%d\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n",
-			r.Port, r.Protocol, cliName(r.ProcessName, r.NeedsElevation), r.PID, r.User, r.Addr, r.Exe, r.Cmdline)
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			r.Port, r.Protocol, cliName(r.ProcessName, r.NeedsElevation), pidCell(r.PID), r.User, r.Addr, r.Exe, r.Cmdline)
 	}
 	w.Flush()
 	return b.String()
+}
+
+// pidCell PID 列显示：认不出属主时显示 ?，不输出误导性的 0。
+func pidCell(pid int32) string {
+	if pid <= 0 {
+		return "?"
+	}
+	return strconv.Itoa(int(pid))
 }
 
 // renderInfo 输出 info 下钻详情卡（按进程合并，多地址一行）。
@@ -75,7 +83,7 @@ func renderInfo(details []core.ProcessDetail) string {
 		}
 		fmt.Fprintf(&b, "端口 %d (%s)\n", d.Port, d.Protocol)
 		fmt.Fprintf(&b, "  进程名:    %s\n", d.ProcessName)
-		fmt.Fprintf(&b, "  PID:       %d\n", d.PID)
+		fmt.Fprintf(&b, "  PID:       %s\n", pidCell(d.PID))
 		fmt.Fprintf(&b, "  用户:      %s\n", d.User)
 		fmt.Fprintf(&b, "  监听地址:  %s\n", strings.Join(d.Addrs, ", "))
 		fmt.Fprintf(&b, "  路径:      %s\n", d.Exe)
@@ -137,58 +145,6 @@ func runList(args []string) int {
 		fmt.Println()
 	} else {
 		fmt.Print(renderList(entries))
-	}
-	return 0
-}
-
-// parseInfoArgs 解析 info 的参数：--json + 一个或多个端口。
-func parseInfoArgs(args []string) (ports []uint16, jsonOut bool, err error) {
-	for _, a := range args {
-		if a == "--json" {
-			jsonOut = true
-			continue
-		}
-		n, perr := strconv.ParseUint(a, 10, 16)
-		if perr != nil || n == 0 {
-			return nil, false, fmt.Errorf("无效参数 %q（应为端口 1-65535）", a)
-		}
-		ports = append(ports, uint16(n))
-	}
-	if len(ports) == 0 {
-		return nil, false, fmt.Errorf("需要端口参数，如 portsight info 8080")
-	}
-	return ports, jsonOut, nil
-}
-
-func runInfo(args []string) int {
-	ports, jsonOut, err := parseInfoArgs(args)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "info:", err)
-		return 1
-	}
-	var all []core.ProcessDetail
-	missing := 0
-	for _, p := range ports {
-		details, err := core.DefaultLister.Info(p)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "info:", err)
-			return 1
-		}
-		if len(details) == 0 {
-			fmt.Printf("端口 %d 无占用\n", p)
-			missing++
-			continue
-		}
-		all = append(all, details...)
-	}
-	if missing == len(ports) {
-		return 2
-	}
-	if jsonOut {
-		os.Stdout.Write(core.DetailsJSON(all))
-		fmt.Println()
-	} else {
-		fmt.Print(renderInfo(all))
 	}
 	return 0
 }

@@ -19,10 +19,20 @@ import (
 func init() {
 	RunElevatedKill = runElevatedKillUnix
 	RunElevatedDetails = runElevatedDetailsUnix
+	RunElevatedList = runElevatedListUnix
 }
 
-func runElevatedKillUnix(ports []uint16) (core.TerminateReport, error) {
-	result, err := runElevatedJobUnix(Job{Action: "kill", Ports: ports})
+// jobTargets 把原进程确认过的目标转成任务载荷（只带 PID + 端口）。
+func jobTargets(targets []core.Occupancy) []JobTarget {
+	out := make([]JobTarget, 0, len(targets))
+	for _, tg := range targets {
+		out = append(out, JobTarget{PID: tg.PID, Port: tg.Port})
+	}
+	return out
+}
+
+func runElevatedKillUnix(targets []core.Occupancy) (core.TerminateReport, error) {
+	result, err := runElevatedJobUnix(Job{Action: "kill", Targets: jobTargets(targets)})
 	if err != nil {
 		return core.TerminateReport{}, err
 	}
@@ -35,8 +45,8 @@ func runElevatedKillUnix(ports []uint16) (core.TerminateReport, error) {
 	return core.TerminateReport{}, nil
 }
 
-func runElevatedDetailsUnix(port uint16) ([]core.ProcessDetail, error) {
-	result, err := runElevatedJobUnix(Job{Action: "details", Ports: []uint16{port}})
+func runElevatedDetailsUnix(ports []uint16) ([]core.ProcessDetail, error) {
+	result, err := runElevatedJobUnix(Job{Action: "details", Ports: ports})
 	if err != nil {
 		return nil, err
 	}
@@ -44,6 +54,17 @@ func runElevatedDetailsUnix(port uint16) ([]core.ProcessDetail, error) {
 		return nil, errors.New(result.Err)
 	}
 	return result.Details, nil
+}
+
+func runElevatedListUnix(scope core.Scope) ([]core.Occupancy, error) {
+	result, err := runElevatedJobUnix(Job{Action: "list", Scope: int(scope)})
+	if err != nil {
+		return nil, err
+	}
+	if result.Err != "" {
+		return nil, errors.New(result.Err)
+	}
+	return result.Occupancies, nil
 }
 
 // runElevatedJobUnix 按平台选择授权方式拉起提升副本：
