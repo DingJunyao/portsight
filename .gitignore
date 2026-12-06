@@ -3,4 +3,5 @@
 /portsight-release.exe
 *.test
 bin/
+/dist/
 *.png

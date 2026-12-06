@@ -44,7 +44,9 @@ func TestExecuteJobUnknownActionWritesError(t *testing.T) {
 	if err := os.WriteFile(jobPath, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ExecuteJob(jobPath)
+	if err := ExecuteJob(jobPath, ""); err != nil {
+		t.Fatalf("known-action job should write result without error: %v", err)
+	}
 	resultData, err := os.ReadFile(resultPath)
 	if err != nil {
 		t.Fatalf("result file missing: %v", err)
@@ -59,8 +61,32 @@ func TestExecuteJobUnknownActionWritesError(t *testing.T) {
 }
 
 func TestExecuteJobMissingJobFile(t *testing.T) {
-	// 找不到任务文件时静默退出，不 panic、不写任何文件
-	ExecuteJob(filepath.Join(t.TempDir(), "nope.json"))
+	// 找不到任务文件且未传结果路径 argv：无处回传，返回错误供调用方打 stderr
+	err := ExecuteJob(filepath.Join(t.TempDir(), "nope.json"), "")
+	if err == nil || !strings.Contains(err.Error(), "读取任务失败") {
+		t.Errorf("want read-job error, got %v", err)
+	}
+}
+
+func TestExecuteJobUnreadableJobWritesErrorToArgvResult(t *testing.T) {
+	// 树莓派「unexpected end of JSON input」的根治：任务文件读不出来时，
+	// 失败原因也必须经 argv 兜底的结果路径写回，父进程不再拿到空文件
+	dir := t.TempDir()
+	resultPath := filepath.Join(dir, "result.json")
+	if err := ExecuteJob(filepath.Join(dir, "nope.json"), resultPath); err != nil {
+		t.Fatalf("error should be reported via result file, got %v", err)
+	}
+	resultData, err := os.ReadFile(resultPath)
+	if err != nil {
+		t.Fatalf("result file missing: %v", err)
+	}
+	var res JobResult
+	if err := json.Unmarshal(resultData, &res); err != nil {
+		t.Fatalf("result parse: %v", err)
+	}
+	if !strings.Contains(res.Err, "读取任务失败") {
+		t.Errorf("want read-job error, got %q", res.Err)
+	}
 }
 
 // TestValidateKillTargets：提权副本只杀「确认过的 PID 且仍占用该端口」的目标；
@@ -134,7 +160,9 @@ func TestExecuteJobListWritesOccupancies(t *testing.T) {
 	if err := os.WriteFile(jobPath, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ExecuteJob(jobPath)
+	if err := ExecuteJob(jobPath, ""); err != nil {
+		t.Fatalf("list job should write result without error: %v", err)
+	}
 	resultData, err := os.ReadFile(resultPath)
 	if err != nil {
 		t.Fatalf("result file missing: %v", err)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -129,7 +130,8 @@ func runElevatedJob(job Job) (JobResult, error) {
 
 	verb, _ := windows.UTF16PtrFromString("runas")
 	exePtr, _ := windows.UTF16PtrFromString(exe)
-	params, _ := windows.UTF16PtrFromString(fmt.Sprintf(`--elevated-run %q`, jobPath))
+	// 结果路径经 argv 兜底传入：任务文件读不出来时，子进程也能把失败原因写回结果
+	params, _ := windows.UTF16PtrFromString(fmt.Sprintf(`--elevated-run %q %q`, jobPath, resultPath))
 
 	se := shellExecuteInfo{
 		cbSize:       uint32(unsafeSizeofJob()),
@@ -162,6 +164,10 @@ func runElevatedJob(job Job) (JobResult, error) {
 	resultData, err := os.ReadFile(resultPath)
 	if err != nil {
 		return JobResult{}, fmt.Errorf("读取提权结果失败: %w", err)
+	}
+	// 空结果 = 提权副本跑完但没写出任何内容：给出可诊断信息而非裸 JSON 错
+	if len(strings.TrimSpace(string(resultData))) == 0 {
+		return JobResult{}, errors.New("提权副本没有回传结果（任务已授权执行但结果文件为空）；请重试")
 	}
 	os.Remove(resultPath)
 	var result JobResult

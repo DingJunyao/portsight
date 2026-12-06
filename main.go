@@ -14,9 +14,19 @@ var version = "v0.1.0"
 
 func main() {
 	args := os.Args[1:]
-	// 提权子进程模式：执行任务后退出，不进入主界面（结果经临时文件回传）
+	// 提权子进程模式：执行任务后退出，不进入主界面（结果经临时文件回传）。
+	// 结果路径走第二个可选参数：任务文件本身读不出来时，失败原因也有处可写。
+	// ExecuteJob 出错（含写不出结果）必须打 stderr 并非零退出：父进程靠
+	// 子进程输出生成诊断摘要，静默退出只会留下空结果黑盒。
 	if len(args) >= 2 && args[0] == "--elevated-run" {
-		elevate.ExecuteJob(args[1])
+		var resultPath string
+		if len(args) >= 3 {
+			resultPath = args[2]
+		}
+		if err := elevate.ExecuteJob(args[1], resultPath); err != nil {
+			fmt.Fprintf(os.Stderr, "提权任务失败: %v\n", err)
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 	mode, _ := app.DecideMode(args)

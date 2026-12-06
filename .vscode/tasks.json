@@ -1,0 +1,173 @@
+{
+  // 本地任务：当前系统构建/运行 + 异构交叉构建。
+  // 异构目标与 ldflags 对齐 .github/workflows/build.yml 的 6 目标矩阵；
+  // CI 注入真实版本（tag 或 git 短哈希），本地统一用 dev。
+  // go build -o 会自动创建缺失的 bin/、dist/ 目录，无需前置准备任务。
+  "version": "2.0.0",
+  "tasks": [
+    {
+      // Ctrl+Shift+B 默认任务；Windows 走发布形态 ldflags（GUI 子系统无黑框）
+      "label": "portsight: 构建（当前系统）",
+      "type": "shell",
+      "command": "go",
+      "windows": {
+        "args": [
+          "build",
+          "-ldflags", "-s -w -H windowsgui -X main.version=dev",
+          "-o", "bin/portsight.exe",
+          "."
+        ]
+      },
+      "linux": {
+        "args": [
+          "build",
+          "-ldflags", "-s -w -X main.version=dev",
+          "-o", "bin/portsight",
+          "."
+        ]
+      },
+      "osx": {
+        "args": [
+          "build",
+          "-ldflags", "-s -w -X main.version=dev",
+          "-o", "bin/portsight",
+          "."
+        ]
+      },
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "CGO_ENABLED": "0" }
+      },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      // 构建成功后运行当前系统产物；Windows 发布形态 -H windowsgui：
+      // 任务立即返回，GUI 窗口独立运行；要调试 CLI/GUI 请用 launch.json
+      "label": "portsight: 构建并运行（当前系统）",
+      "dependsOn": ["portsight: 构建（当前系统）"],
+      "dependsOrder": "sequence",
+      "type": "shell",
+      "windows": { "command": ".\\bin\\portsight.exe" },
+      "linux": { "command": "./bin/portsight" },
+      "osx": { "command": "./bin/portsight" },
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+
+    // ---- 异构构建（.github/workflows/build.yml 矩阵，输出到 dist/，不入库）----
+    {
+      "label": "portsight: 异构构建 windows/amd64",
+      "type": "shell",
+      "command": "go",
+      "args": [
+        "build",
+        "-ldflags", "-s -w -H windowsgui -X main.version=dev",
+        "-o", "dist/portsight-windows-amd64.exe",
+        "."
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "CGO_ENABLED": "0", "GOOS": "windows", "GOARCH": "amd64" }
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "portsight: 异构构建 windows/arm64",
+      "type": "shell",
+      "command": "go",
+      "args": [
+        "build",
+        "-ldflags", "-s -w -H windowsgui -X main.version=dev",
+        "-o", "dist/portsight-windows-arm64.exe",
+        "."
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "CGO_ENABLED": "0", "GOOS": "windows", "GOARCH": "arm64" }
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "portsight: 异构构建 linux/amd64",
+      "type": "shell",
+      "command": "go",
+      "args": [
+        "build",
+        "-ldflags", "-s -w -X main.version=dev",
+        "-o", "dist/portsight-linux-amd64",
+        "."
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "amd64" }
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "portsight: 异构构建 linux/arm64",
+      "type": "shell",
+      "command": "go",
+      "args": [
+        "build",
+        "-ldflags", "-s -w -X main.version=dev",
+        "-o", "dist/portsight-linux-arm64",
+        "."
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "arm64" }
+      },
+      "problemMatcher": []
+    },
+    {
+      // macOS GUI 仅支持 arm64（go-gui 框架限制），此目标为全功能版
+      "label": "portsight: 异构构建 darwin/arm64",
+      "type": "shell",
+      "command": "go",
+      "args": [
+        "build",
+        "-ldflags", "-s -w -X main.version=dev",
+        "-o", "dist/portsight-darwin-arm64",
+        "."
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "CGO_ENABLED": "0", "GOOS": "darwin", "GOARCH": "arm64" }
+      },
+      "problemMatcher": []
+    },
+    {
+      // Intel Mac 不支持 GUI（链接期报错由 !(darwin && amd64) 标签排除），
+      // 此目标编译通过即为 CLI-only 版，启动时给出指引
+      "label": "portsight: 异构构建 darwin/amd64",
+      "type": "shell",
+      "command": "go",
+      "args": [
+        "build",
+        "-ldflags", "-s -w -X main.version=dev",
+        "-o", "dist/portsight-darwin-amd64",
+        "."
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "CGO_ENABLED": "0", "GOOS": "darwin", "GOARCH": "amd64" }
+      },
+      "problemMatcher": []
+    },
+    {
+      // 串行跑全部 6 目标，输出可读性优先于速度（Go 构建缓存下已很快）
+      "label": "portsight: 异构构建（全部 6 目标）",
+      "dependsOn": [
+        "portsight: 异构构建 windows/amd64",
+        "portsight: 异构构建 windows/arm64",
+        "portsight: 异构构建 linux/amd64",
+        "portsight: 异构构建 linux/arm64",
+        "portsight: 异构构建 darwin/arm64",
+        "portsight: 异构构建 darwin/amd64"
+      ],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    }
+  ]
+}
