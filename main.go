@@ -29,19 +29,34 @@ func main() {
 		}
 		os.Exit(0)
 	}
+	// 常驻提权代理模式：首次提权经系统授权框拉起，之后查看/结束经 IPC 复用，
+	// 不再逐操作弹框；父进程退出或空闲 10 分钟自动消亡
+	if len(args) >= 2 && args[0] == "--elevated-agent" {
+		if err := elevate.RunAgent(args[1:]); err != nil {
+			fmt.Fprintf(os.Stderr, "提权代理失败: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	// 提权重启标记：由提权前的旧实例拉起，等待旧实例释放单实例锁后进入 GUI
+	relaunchWait := false
+	if len(args) > 0 && args[0] == "--elevated-relaunch" {
+		relaunchWait = true
+		args = args[1:]
+	}
 	mode, _ := app.DecideMode(args)
 	if mode == app.ModeGUI {
-		os.Exit(gui.Run(version))
+		os.Exit(gui.Run(version, relaunchWait))
 	}
 	fixConsole()
-	os.Exit(run(args))
+	os.Exit(run(args, relaunchWait))
 }
 
-func run(args []string) int {
+func run(args []string, relaunchWait bool) int {
 	mode, sub := app.DecideMode(args)
 	switch mode {
 	case app.ModeGUI:
-		return gui.Run(version)
+		return gui.Run(version, relaunchWait)
 	case app.ModeCLI:
 		return cli.Run(sub, args[1:])
 	case app.ModeVersion:

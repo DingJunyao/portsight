@@ -177,27 +177,37 @@ func (l *Lister) InfoMulti(ports []uint16) ([]ProcessDetail, error) {
 func (l *Lister) occupy(r SocketRow) Occupancy {
 	o := Occupancy{Port: r.LocalPort, Protocol: r.Protocol, PID: r.PID, Addr: r.LocalAddr}
 	if r.PID <= 0 {
-		// 套接字表拿不到属主 PID：先标记需提权，身份留给提权后的 info/kill 补全。
+		// 套接字表拿不到属主 PID：标记需提权，身份留给提权后的 info/kill 补全；
+		// 管理员视角豁免（已提权仍拿不到时再提权也无济于事）
 		o.PID = 0
 		o.ProcessName = "?"
 		o.User = "?"
-		o.NeedsElevation = true
+		if !CurrentIsAdmin() {
+			o.NeedsElevation = true
+		}
 		return o
 	}
 	name, nerr := l.proc.Name(r.PID)
 	usr, uerr := l.proc.User(r.PID)
+	// 管理员视角豁免读取失败类标记：已提权仍读不出来时再提权也无济于事，
+	// 标记只会造成「重启后还要提权」的死循环（真机 Windows 反馈）
+	blocked := CurrentIsAdmin()
 	if nerr != nil || name == "" {
 		o.ProcessName = "?"
-		o.NeedsElevation = true
+		if !blocked {
+			o.NeedsElevation = true
+		}
 	} else {
 		o.ProcessName = name
 	}
 	if uerr != nil || usr == "" {
 		o.User = "?"
-		o.NeedsElevation = true
+		if !blocked {
+			o.NeedsElevation = true
+		}
 	} else {
 		o.User = usr
-		if !CurrentIsAdmin() && !strings.EqualFold(lastSegment(usr), l.me) {
+		if !blocked && !strings.EqualFold(lastSegment(usr), l.me) {
 			o.NeedsElevation = true
 		}
 	}

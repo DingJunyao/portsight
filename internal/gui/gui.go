@@ -17,8 +17,23 @@ import (
 )
 
 // Run opens the main window and blocks until it is closed.
-func Run(version string) int {
-	if !AcquireSingleInstance() {
+// relaunchWait：提权重启出来的实例等待旧实例释放单实例锁后再获取
+// （最多 15 秒，见 --elevated-relaunch）；普通启动失败时聚焦已有窗口。
+func Run(version string, relaunchWait bool) int {
+	if relaunchWait {
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			if tryAcquireSingleInstance() {
+				break
+			}
+			if time.Now().After(deadline) {
+				// 仍被占用：聚焦已有窗口并退出（不该发生，防御性兜底）
+				AcquireSingleInstance()
+				return 0
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+	} else if !AcquireSingleInstance() {
 		return 0
 	}
 	// Linux arm64 默认 CPU 渲染（树莓派等 SBC 没有 GL 3.3 core，见 renderer_linux_arm64.go）
@@ -76,12 +91,6 @@ type uiState struct {
 	detail     *core.ProcessDetail
 	detailErr  error
 	detailBusy bool
-	// detailElevated 当前详情是否来自提权读取（隐藏提权按钮）
-	detailElevated bool
-
-	// 提权查看全部信息（故事 23 的 GUI 底栏入口）
-	listElevated bool // 当前列表是否来自提权读取（true 时隐藏提权按钮、跳过普通刷新）
-	elevBusy     bool // 提权读取任务进行中（按钮 Loading 态）
 
 	// 结束流程（007）
 	killing bool
@@ -89,12 +98,10 @@ type uiState struct {
 }
 
 // refreshAsync 后台拉取占用数据，完成后唤醒重绘（任何 goroutine 均可调 InvalidateLayout）。
-// 提权读取的完整快照（listElevated）不被普通权限刷新覆盖：自动定时与
-// 手动「刷新」先复位 listElevated 再进来，才会重新走普通查询。
 func refreshAsync(w *guilib.Window) {
 	s := guilib.State[uiState](w)
 	s.mu.Lock()
-	if s.loading || s.listElevated {
+	if s.loading {
 		s.mu.Unlock()
 		return
 	}
@@ -160,12 +167,12 @@ func mainView(w *guilib.Window) guilib.View {
 	hasSel, selPID, selPort, selProto, selAddr := s.hasSel, s.selPID, s.selPort, s.selProto, s.selAddr
 	splitRatio := s.splitRatio
 	killing, report := s.killing, s.report
-	listElevated, elevBusy := s.listElevated, s.elevBusy
 	s.mu.Unlock()
 
 	filtered := filterEntries(all, query)
-	// 列表里存在需提权条目（进程名/用户读不出来）即视为「没看到全部信息」
-	showElevList := !listElevated && !killing && hasBlockedEntry(filtered)
+	// 列表里存在需提权条目（进程名/用户读不出来）即视为「没看到全部信息」；
+	// 管理员实例（提权重启后）不会出现此类条目，按钮自然消失
+	showElevList := !killing && hasBlockedEntry(filtered)
 
 	// 列宽按权重分配（端口/协议/PID 窄，进程名/用户/监听地址宽）：
 	// go-gui 无逐列宽度 API，列宽 = Value 文本测量宽，用尾随空格把每列撑到目标宽。
@@ -245,21 +252,21 @@ func mainView(w *guilib.Window) guilib.View {
 	})
 
 	status := statusText(len(all), len(filtered), loading, lerr)
-	switch {
-	case listElevated:
-		status += " · 已提权读取完整信息"
-	case showElevList:
+	// 管理员标识：提权重启后的实例一眼可辨（排查「重启后仍要提权」时是关键证据）
+	if core.CurrentIsAdmin() {
+		status += " · 管理员"
+	}
+	if showElevList {
 		status += " · 部分条目需提权"
 	}
 	bottomContent := []guilib.View{
 		guilib.Label(status, guilib.TextStyle{}),
 		guilib.Column(guilib.ContainerCfg{Sizing: guilib.FillFill}),
 	}
-	// 提权查看全部信息：结束按钮左侧（无选中时独占右下角）。
-	// 权限不足时显示；提权读取完成或结束流程进行中隐藏；
-	// 手动刷新/换范围恢复普通视图后重新出现
+	// 提权入口（故事 23：以管理员权限重启）：结束按钮左侧（无选中时独占右下角）；
+	// 管理员实例不存在受限条目，按钮自然消失
 	if showElevList {
-		bottomContent = append(bottomContent, elevListButton(elevBusy))
+		bottomContent = append(bottomContent, elevListButton())
 	}
 	if hasSel && d != nil {
 		occ := core.Occupancy{Port: d.Port, Protocol: d.Protocol, PID: d.PID, ProcessName: d.ProcessName}
@@ -271,7 +278,7 @@ func mainView(w *guilib.Window) guilib.View {
 		case killing:
 			bottomContent = append(bottomContent, wrapText("正在结束…"))
 		default:
-			// PID 0（身份受限条目）也给出按钮：确认后先提权识别再二次确认
+			// PID 0（身份受限条目）也给出按钮：确认后以管理员权限重启识别
 			bottomContent = append(bottomContent, killButton(occ, path, needsElev))
 		}
 	}
@@ -316,8 +323,6 @@ func mainView(w *guilib.Window) guilib.View {
 					st := guilib.State[uiState](ctx.Window)
 					st.mu.Lock()
 					st.scope = sel[0]
-					// 换范围放弃提权快照：新范围按普通权限重新查询
-					st.listElevated = false
 					st.mu.Unlock()
 					refreshAsync(ctx.Window)
 				},
@@ -343,11 +348,6 @@ func mainView(w *guilib.Window) guilib.View {
 				ID:      "portsight-refresh",
 				Padding: guilib.PaddingMedium,
 				OnClick: func(ctx guilib.EventCtx) {
-					// 手动刷新放弃提权快照：回到普通权限视图重新查询
-					st := guilib.State[uiState](ctx.Window)
-					st.mu.Lock()
-					st.listElevated = false
-					st.mu.Unlock()
 					refreshAsync(ctx.Window)
 				},
 				Content: []guilib.View{
@@ -391,8 +391,8 @@ func pidDisplay(pid int32) string {
 	return strconv.Itoa(int(pid))
 }
 
-// killButton 结束选中进程的按钮（确认对话框在 confirmKill）；需提权目标走系统授权框。
-// 破坏性动作用 danger 红，三平台主题各自给出系统惯用的错误色。
+// killButton 结束选中进程的按钮（确认对话框在 confirmKill）；需提权目标走
+// 系统授权框。破坏性动作用 danger 红，三平台主题各自给出系统惯用的错误色。
 func killButton(occ core.Occupancy, path string, needsElev bool) guilib.View {
 	label := "结束该进程"
 	if occ.PID <= 0 {
@@ -413,18 +413,16 @@ func killButton(occ core.Occupancy, path string, needsElev bool) guilib.View {
 }
 
 // elevListButton 提权查看全部信息（故事 23 的底栏入口）：当前权限读不出
-// 部分条目的进程名/用户时显示，点击经系统授权框拉起提升副本枚举列表。
-func elevListButton(busy bool) guilib.View {
+// 部分条目的进程名/用户时显示，点击以管理员权限重启 GUI。
+func elevListButton() guilib.View {
 	return guilib.Button(guilib.ButtonCfg{
 		ID:       "portsight-elevate-list",
 		Label:    "提权查看全部信息",
 		Variant:  guilib.ButtonSecondary,
 		Padding:  guilib.PaddingMedium,
 		MinWidth: 150,
-		Loading:  busy,
-		Disabled: busy,
 		OnClick: func(ctx guilib.EventCtx) {
-			startElevatedList(ctx.Window)
+			confirmRelaunch(ctx.Window, "当前权限无法读取部分进程的名称与用户。")
 		},
 	})
 }
@@ -471,7 +469,6 @@ func onSelectTable(sel map[int]bool, current int, ctx guilib.EventCtx) {
 	st.hasSel = true
 	st.selPID, st.selPort, st.selProto, st.selAddr = occ.PID, occ.Port, occ.Protocol, occ.Addr
 	st.detail, st.detailErr, st.detailBusy = nil, nil, true
-	st.detailElevated = false
 	st.mu.Unlock()
 	ctx.Window.InvalidateLayout()
 
@@ -479,6 +476,7 @@ func onSelectTable(sel map[int]bool, current int, ctx guilib.EventCtx) {
 }
 
 // loadDetail 拉取选中进程的详情；仅当选中未变化时应用。
+// 受限条目读不全时详情卡给出「提权查看完整详情」按钮（以管理员权限重启）。
 func loadDetail(w *guilib.Window, occ core.Occupancy) {
 	s := guilib.State[uiState](w)
 	details, err := core.DefaultLister.Info(occ.Port)
@@ -514,7 +512,6 @@ func detailCard(w *guilib.Window) guilib.View {
 	s := guilib.State[uiState](w)
 	s.mu.Lock()
 	d, derr, busy := s.detail, s.detailErr, s.detailBusy
-	elevatedView := s.detailElevated
 	s.mu.Unlock()
 
 	rows := make([]guilib.View, 0, 12)
@@ -560,8 +557,8 @@ func detailCard(w *guilib.Window) guilib.View {
 		addText("命令行", "d-cmd", d.Cmdline)
 		addText("启动时间", "d-time", core.FormatTime(d.StartTime))
 		addText("父进程", "d-parent", parentText(d))
-		// 需提权条目：标记 + 一键提权查看完整详情（故事 11/12）
-		if d.Occupancy.NeedsElevation && !elevatedView {
+		// 需提权条目：标记 + 以管理员权限重启查看完整详情（故事 11/12/23）
+		if d.Occupancy.NeedsElevation {
 			rows = append(rows, guilib.Row(guilib.ContainerCfg{
 				Sizing:  guilib.FillFit,
 				VAlign:  guilib.VAlignTop,
@@ -589,7 +586,7 @@ func detailCard(w *guilib.Window) guilib.View {
 								Padding:  guilib.PaddingSmall,
 								MinWidth: 150,
 								OnClick: func(ctx guilib.EventCtx) {
-									startElevatedDetails(ctx.Window, d.Port, d.PID)
+									confirmRelaunch(ctx.Window, "当前权限无法读取该进程的完整信息（路径/命令行等）。")
 								},
 							}),
 						},
@@ -619,19 +616,22 @@ func parentText(d *core.ProcessDetail) string {
 	return strconv.Itoa(int(d.ParentPID)) + " (" + d.ParentName + ")"
 }
 
-// confirmKill 弹出确认对话框；身份未知（PID 0）先走提权识别，其余直接确认。
+// confirmKill 弹出结束确认对话框；需提权目标（含 PID 0 身份受限）改走
+// 「以管理员权限重启」（GUI 提权策略，ADR-0002 2026-12-06 第二次变更）。
 func confirmKill(w *guilib.Window, occ core.Occupancy, path string, needsElev bool) {
-	if occ.PID <= 0 {
-		// 不对 PID 0 动手：先提权识别身份，再以真实进程二次确认（2026-12-06 反馈）
-		confirmResolveKill(w, occ)
+	if needsElev {
+		if occ.PID <= 0 {
+			confirmRelaunch(w, "端口 "+strconv.Itoa(int(occ.Port))+" 的占用进程身份需要管理员权限识别。")
+			return
+		}
+		confirmRelaunch(w, "结束该进程需要管理员权限，重启后重新选择并结束即可。")
 		return
 	}
-	showKillDialog(w, occ, path, needsElev, false)
+	showKillDialog(w, occ, path)
 }
 
-// showKillDialog 结束确认对话框；resolved 表示目标身份已经过提权识别，
-// 即便条目标记已消失，终止仍须经提升副本执行（原进程没有权限）。
-func showKillDialog(w *guilib.Window, occ core.Occupancy, path string, needsElev, resolved bool) {
+// showKillDialog 普通权限内的结束确认对话框（管理员实例只走这里）。
+func showKillDialog(w *guilib.Window, occ core.Occupancy, path string) {
 	w.Dialog(guilib.DialogCfg{
 		ID:         "confirm-kill",
 		DialogType: guilib.DialogCustom,
@@ -645,9 +645,6 @@ func showKillDialog(w *guilib.Window, occ core.Occupancy, path string, needsElev
 			}
 			if path != "" {
 				lines = append(lines, path)
-			}
-			if needsElev || resolved {
-				lines = append(lines, elevate.AuthNotice())
 			}
 			body := make([]guilib.View, 0, len(lines)+2)
 			for _, l := range lines {
@@ -678,11 +675,7 @@ func showKillDialog(w *guilib.Window, occ core.Occupancy, path string, needsElev
 						MinWidth: 96,
 						OnClick: func(ctx guilib.EventCtx) {
 							ctx.Window.DialogDismiss()
-							if needsElev || resolved {
-								startElevatedKill(ctx.Window, occ)
-							} else {
-								startKill(ctx.Window, occ)
-							}
+							startKill(ctx.Window, occ)
 						},
 					}),
 				},
@@ -697,18 +690,21 @@ func showKillDialog(w *guilib.Window, occ core.Occupancy, path string, needsElev
 	})
 }
 
-// confirmResolveKill 身份未知目标的入口对话框：先提权读取进程信息，再二次确认结束。
-func confirmResolveKill(w *guilib.Window, occ core.Occupancy) {
+// confirmRelaunch 提权确认对话框：以管理员权限重新启动 GUI（GUI 提权策略，
+// ADR-0002 2026-12-06 第二次变更）。sudo 需要密码的平台在框内收集密码并经
+// sudo -S 提交（不依赖 pkexec/桌面 polkit 代理）。成功拉起后关闭当前
+// （非提升）实例，新实例会重试获取单实例锁；失败原因展示在结果区。
+func confirmRelaunch(w *guilib.Window, reason string) {
 	w.Dialog(guilib.DialogCfg{
-		ID:         "resolve-kill",
+		ID:         "relaunch-elevated",
 		DialogType: guilib.DialogCustom,
-		Title:      "需提权识别进程",
+		Title:      "需要管理员权限",
 		Padding:    guilib.PaddingLarge,
 		MinWidth:   guilib.Some(float32(380)),
 		CustomView: func(w *guilib.Window) guilib.View {
 			lines := []string{
-				"端口 " + strconv.Itoa(int(occ.Port)) + " 的占用进程身份需要管理员权限获取。",
-				"确认后将弹出系统授权框读取进程信息，再请你确认结束具体进程。",
+				reason,
+				"将以管理员权限重新启动 portsight，当前窗口将关闭；重启后重新选择目标即可。",
 			}
 			body := make([]guilib.View, 0, len(lines)+1)
 			for _, l := range lines {
@@ -720,7 +716,7 @@ func confirmResolveKill(w *guilib.Window, occ core.Occupancy) {
 				Spacing: guilib.SpacingMedium,
 				Content: []guilib.View{
 					guilib.Button(guilib.ButtonCfg{
-						ID:         "resolve-kill-cancel",
+						ID:         "relaunch-cancel",
 						Label:      "取消",
 						Variant:    guilib.ButtonSecondary,
 						Padding:    guilib.PaddingMedium,
@@ -732,14 +728,26 @@ func confirmResolveKill(w *guilib.Window, occ core.Occupancy) {
 						},
 					}),
 					guilib.Button(guilib.ButtonCfg{
-						ID:       "resolve-kill-yes",
-						Label:    "提权识别",
+						ID:       "relaunch-yes",
+						Label:    "以管理员重启",
 						Variant:  guilib.ButtonPrimary,
 						Padding:  guilib.PaddingMedium,
-						MinWidth: 96,
+						MinWidth: 110,
 						OnClick: func(ctx guilib.EventCtx) {
 							ctx.Window.DialogDismiss()
-							resolveThenKill(ctx.Window, occ)
+							// Dialog 支持事件路径之外的调用方（go-gui view_dialog.go：
+							// worker/QueueCommand），在 goroutine 里收尾是安全的。
+							go func() {
+								if err := elevate.RelaunchElevated(); err != nil {
+									s := guilib.State[uiState](w)
+									s.mu.Lock()
+									s.report = []string{"提权失败: " + err.Error()}
+									s.mu.Unlock()
+									w.InvalidateLayout()
+									return
+								}
+								w.Close() // 成功拉起后关闭当前实例，让位给管理员实例
+							}()
 						},
 					}),
 				},
@@ -750,64 +758,8 @@ func confirmResolveKill(w *guilib.Window, occ core.Occupancy) {
 				Content: body,
 			})
 		},
-		FocusID: "resolve-kill-yes",
+		FocusID: "relaunch-yes",
 	})
-}
-
-// resolveThenKill 提权读取目标详情；识别成功后回填详情卡并弹二次确认。
-// 终止仍以「确认过的 PID + 端口」交提升副本执行，绝不按裸端口杀。
-func resolveThenKill(w *guilib.Window, occ core.Occupancy) {
-	s := guilib.State[uiState](w)
-	s.mu.Lock()
-	if s.detailBusy {
-		s.mu.Unlock()
-		return
-	}
-	s.detailBusy = true
-	s.mu.Unlock()
-	w.InvalidateLayout()
-
-	go func() {
-		details, err := elevate.RunElevatedDetails([]uint16{occ.Port})
-		s.mu.Lock()
-		if err != nil {
-			s.detailBusy = false
-			s.detailErr = err
-			s.mu.Unlock()
-			w.InvalidateLayout()
-			return
-		}
-		var pick *core.ProcessDetail
-		for i := range details {
-			if details[i].Port == occ.Port {
-				pick = &details[i]
-				break
-			}
-		}
-		if pick == nil {
-			// 提权后仍认不出：占用已变化
-			s.detailBusy = false
-			s.detail = nil
-			s.report = []string{"端口 " + strconv.Itoa(int(occ.Port)) + " 的占用已变化，没有可结束的目标"}
-			s.mu.Unlock()
-			refreshAsync(w)
-			w.InvalidateLayout()
-			return
-		}
-		s.detailBusy = false
-		s.detail = pick
-		s.detailErr = nil
-		s.detailElevated = true
-		if s.selPID == 0 && s.selPort == occ.Port {
-			s.selPID = pick.PID // 选中回填真实 PID
-		}
-		s.mu.Unlock()
-		refreshAsync(w)
-		w.InvalidateLayout()
-		// Dialog 支持事件路径之外的调用方（go-gui view_dialog.go：worker/QueueCommand），
-		// 在 goroutine 里弹二次确认是安全的。
-		showKillDialog(w, pick.Occupancy, pick.Exe, true, true)
-	}()
 }
 
 // startKill 异步执行终止（对话框已确认，不再注入 Confirm），完成后刷新列表并展示报告。
@@ -831,104 +783,6 @@ func startKill(w *guilib.Window, occ core.Occupancy) {
 		s.report = lines
 		s.mu.Unlock()
 		refreshAsync(w)
-		w.InvalidateLayout()
-	}()
-}
-
-// startElevatedList 经系统授权框拉起提升副本枚举完整列表（故事 23）：
-// 成功后替换列表数据并置 listElevated（隐藏本按钮、暂停普通刷新），
-// 选中行存在时顺带提权补全其详情。
-func startElevatedList(w *guilib.Window) {
-	s := guilib.State[uiState](w)
-	s.mu.Lock()
-	if s.elevBusy {
-		s.mu.Unlock()
-		return
-	}
-	s.elevBusy = true
-	scope := scopeFromLabel(s.scope)
-	s.mu.Unlock()
-	w.InvalidateLayout()
-
-	go func() {
-		entries, err := elevate.RunElevatedList(scope)
-		s.mu.Lock()
-		s.elevBusy = false
-		selPID, selPort := s.selPID, s.selPort
-		if err != nil {
-			// 结果区展示失败原因（含「已取消授权」），按钮恢复可点
-			s.report = []string{"提权失败: " + err.Error()}
-		} else {
-			s.all, s.err, s.loading = entries, nil, false
-			s.listElevated = true
-		}
-		s.mu.Unlock()
-		if err == nil && selPID != 0 {
-			startElevatedDetails(w, selPort, selPID)
-		}
-		w.InvalidateLayout()
-	}()
-}
-
-// startElevatedKill 经提升副本终止已确认目标（故事 12：授权后自动续作并展示结果）。
-// 只传确认过的 PID+端口；提升副本校验占用未变化后才执行。
-func startElevatedKill(w *guilib.Window, occ core.Occupancy) {
-	s := guilib.State[uiState](w)
-	s.mu.Lock()
-	if s.killing {
-		s.mu.Unlock()
-		return
-	}
-	s.killing = true
-	s.report = nil
-	s.mu.Unlock()
-	w.InvalidateLayout()
-
-	go func() {
-		var lines []string
-		rep, err := elevate.RunElevatedKill([]core.Occupancy{occ})
-		if err != nil {
-			lines = []string{"提权失败: " + err.Error()}
-		} else {
-			lines = core.ReportLines(rep)
-		}
-		s.mu.Lock()
-		s.killing = false
-		s.report = lines
-		s.mu.Unlock()
-		refreshAsync(w)
-		w.InvalidateLayout()
-	}()
-}
-
-// startElevatedDetails 经提升副本读取完整详情并回填（故事 12）。
-func startElevatedDetails(w *guilib.Window, port uint16, pid int32) {
-	s := guilib.State[uiState](w)
-	s.mu.Lock()
-	s.detailBusy = true
-	s.mu.Unlock()
-	w.InvalidateLayout()
-
-	go func() {
-		details, err := elevate.RunElevatedDetails([]uint16{port})
-		s.mu.Lock()
-		s.detailBusy = false
-		if err != nil {
-			s.detailErr = err
-		} else {
-			for i := range details {
-				if details[i].PID == pid {
-					s.detail = &details[i]
-					break
-				}
-			}
-			if s.detail == nil && len(details) > 0 {
-				s.detail = &details[0]
-			}
-			s.detailErr = nil
-			s.detailElevated = true
-		}
-		s.mu.Unlock()
 		w.InvalidateLayout()
 	}()
 }

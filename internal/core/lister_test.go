@@ -52,6 +52,10 @@ func (f fakeProc) CreateTime(int32) (int64, error) { return 0, nil }
 func (f fakeProc) Ppid(int32) (int32, error)       { return 0, nil }
 
 func TestListListenScope(t *testing.T) {
+	// 钉住非管理员视角：用例期望「其他用户 → 需提权」
+	old := CurrentIsAdmin
+	CurrentIsAdmin = func() bool { return false }
+	t.Cleanup(func() { CurrentIsAdmin = old })
 	l := NewLister(
 		fakeTable{rows: []fakeRow{
 			{TCP, "0.0.0.0", 8080, "LISTEN", 100},
@@ -131,6 +135,10 @@ func TestListPortFilter(t *testing.T) {
 }
 
 func TestListLookupFailureMarksElevation(t *testing.T) {
+	// 非管理员视角：读取失败必须标记需提权
+	old := CurrentIsAdmin
+	CurrentIsAdmin = func() bool { return false }
+	t.Cleanup(func() { CurrentIsAdmin = old })
 	l := NewLister(
 		fakeTable{rows: []fakeRow{
 			{TCP, "0.0.0.0", 3389, "LISTEN", 7},
@@ -152,6 +160,35 @@ func TestListLookupFailureMarksElevation(t *testing.T) {
 	o := got[0]
 	if !o.NeedsElevation || o.ProcessName != "?" || o.User != "?" {
 		t.Errorf("lookup failure should mark elevation with ?, got %+v", o)
+	}
+}
+
+func TestListLookupFailureAdminViewNotFlagged(t *testing.T) {
+	// 管理员视角（提权重启后的实例）：读取失败不再标记需提权，
+	// 否则 GUI 会陷入「重启后仍要提权」的死循环（真机 Windows 反馈）
+	old := CurrentIsAdmin
+	CurrentIsAdmin = func() bool { return true }
+	t.Cleanup(func() { CurrentIsAdmin = old })
+	l := NewLister(
+		fakeTable{rows: []fakeRow{
+			{TCP, "0.0.0.0", 3389, "LISTEN", 7},
+			{TCP, "0.0.0.0", 8443, "LISTEN", 0}, // PID 拿不到
+		}},
+		fakeProc{
+			names: map[int32]string{},
+			users: map[int32]string{},
+			errs:  map[int32]error{7: errors.New("access denied")},
+		},
+		"me",
+	)
+	got, err := l.List(OccupancyFilter{Scope: Listen})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	for _, o := range got {
+		if o.NeedsElevation {
+			t.Errorf("admin view should not flag elevation: %+v", o)
+		}
 	}
 }
 

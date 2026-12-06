@@ -25,11 +25,10 @@ type JobTarget struct {
 
 // Job 提权子进程执行的任务。
 type Job struct {
-	Action     string      `json:"action"`          // kill | details | list
-	Ports      []uint16    `json:"ports"`           // details 要下钻的端口
-	Targets    []JobTarget `json:"targets"`         // kill 的已确认目标（PID + 端口）
-	Scope      int         `json:"scope,omitempty"` // list 任务的占用范围（core.Scope 值）
-	ResultPath string      `json:"resultPath"`      // 结果 JSON 写入路径
+	Action     string      `json:"action"`     // kill | details
+	Ports      []uint16    `json:"ports"`      // details 要下钻的端口
+	Targets    []JobTarget `json:"targets"`    // kill 的已确认目标（PID + 端口）
+	ResultPath string      `json:"resultPath"` // 结果 JSON 写入路径
 	// CallerUID/CallerGID：结果文件属主修正（Unix 专用）。提权副本以 root
 	// 写出结果后 chown 给原进程，普通权限的原进程才能读回。仅 CallerUID > 0
 	// 时执行 chown（调用方是 root 或 Windows 任务/测试缺省 0 时不改属主）。
@@ -39,19 +38,24 @@ type Job struct {
 
 // JobResult 任务结果，写入 ResultPath 供原进程回读。
 type JobResult struct {
-	Report      *core.TerminateReport `json:"report,omitempty"`
-	Details     []core.ProcessDetail  `json:"details,omitempty"`
-	Occupancies []core.Occupancy      `json:"occupancies,omitempty"` // list 任务的完整占用列表
-	Err         string                `json:"err,omitempty"`
+	Report  *core.TerminateReport `json:"report,omitempty"`
+	Details []core.ProcessDetail  `json:"details,omitempty"`
+	Err     string                `json:"err,omitempty"`
 }
 
-// 平台实现注入点：windows.go / elevate_unix.go 在构建期分别赋值。
+// 平台实现注入点：windows.go / agent_unix.go / agent_windows.go 在构建期分别赋值。
 var (
 	RunElevatedKill = func(targets []core.Occupancy) (core.TerminateReport, error) {
 		return core.TerminateReport{}, errNotImplemented
 	}
 	RunElevatedDetails = func(ports []uint16) ([]core.ProcessDetail, error) { return nil, errNotImplemented }
-	RunElevatedList    = func(scope core.Scope) ([]core.Occupancy, error) { return nil, errNotImplemented }
+	RunAgent           = func(args []string) error { return errNotImplemented }
+	// RelaunchElevated 以管理员权限重新启动 GUI（GUI 提权策略，见 ADR-0002）。
+	RelaunchElevated = func() error { return errNotImplemented }
+	// WriteResultJSON 结果 JSON 写出。Windows 覆写为显式 SDDL 版本：UAC 提升
+	// 后的子进程可能是另一个管理员账户（越肩授权），父子默认令牌 DACL 互不
+	// 包含对方，靠默认 ACL 创建的任务/结果文件会互相 Access is denied。
+	WriteResultJSON = writeJSON
 )
 
 var errNotImplemented = errors.New("当前平台提权暂未实现")
@@ -97,7 +101,7 @@ func ExecuteJob(jobPath, resultPath string) error {
 		if resultPath == "" {
 			return fmt.Errorf("读取任务失败: %v", err)
 		}
-		if werr := writeJSON(resultPath, JobResult{Err: "读取任务失败: " + err.Error()}); werr != nil {
+		if werr := WriteResultJSON(resultPath, JobResult{Err: "读取任务失败: " + err.Error()}); werr != nil {
 			return fmt.Errorf("读取任务失败: %v（写结果也失败: %v）", err, werr)
 		}
 		return nil // 失败原因已写进结果文件，父进程会展示给用户
@@ -105,43 +109,8 @@ func ExecuteJob(jobPath, resultPath string) error {
 	if resultPath == "" {
 		resultPath = job.ResultPath
 	}
-	result := JobResult{}
-	// panic 恢复点：失败原因必须落盘（否则父进程又拿到空结果黑盒）；
-	// 落盘再失败则带着原因重新 panic，由调用方打 stderr 后非零退出
-	defer func() {
-		if r := recover(); r != nil {
-			result.Err = fmt.Sprintf("提权进程异常: %v", r)
-			if werr := writeJSON(resultPath, result); werr != nil {
-				panic(fmt.Sprintf("提权进程异常: %v（写出结果也失败: %v）", r, werr))
-			}
-		}
-	}()
-	switch job.Action {
-	case "kill":
-		result.Report = executeKillJob(job.Targets)
-	case "details":
-		if len(job.Ports) == 0 {
-			result.Err = "缺少端口参数"
-		} else {
-			d, err := core.DefaultLister.InfoMulti(job.Ports)
-			if err != nil {
-				result.Err = "读取详情失败: " + err.Error()
-			} else {
-				result.Details = d
-			}
-		}
-	case "list":
-		// 提升后的进程权限更高，进程名/用户能读全，列表即完整信息
-		occ, err := core.List(core.OccupancyFilter{Scope: core.Scope(job.Scope)})
-		if err != nil {
-			result.Err = "枚举占用失败: " + err.Error()
-		} else {
-			result.Occupancies = occ
-		}
-	default:
-		result.Err = "未知任务: " + job.Action
-	}
-	if werr := writeJSON(resultPath, result); werr != nil {
+	result := runJobSafe(job)
+	if werr := WriteResultJSON(resultPath, result); werr != nil {
 		return fmt.Errorf("写出结果失败: %v", werr)
 	}
 	// 结果文件由 root 子进程创建（0600）：改属主给原进程，原进程才能读回。

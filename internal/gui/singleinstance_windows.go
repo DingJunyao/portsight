@@ -29,6 +29,16 @@ var (
 // AcquireSingleInstance 保证只有一个 GUI 实例（命名互斥量）。
 // 重复启动时激活已有窗口（还原+前置）并返回 false。
 func AcquireSingleInstance() bool {
+	if !tryAcquireSingleInstance() {
+		focusExistingWindow()
+		return false
+	}
+	return true
+}
+
+// tryAcquireSingleInstance 只尝试获取互斥量，不聚焦已有窗口：
+// 提权重启出来的新实例等待旧实例退出时使用，避免重试期间反复抢焦点。
+func tryAcquireSingleInstance() bool {
 	kernel32 := windows.NewLazySystemDLL("kernel32.dll")
 	createMutex := kernel32.NewProc("CreateMutexW")
 	namePtr, err := windows.UTF16PtrFromString(guiMutexName)
@@ -41,7 +51,6 @@ func AcquireSingleInstance() bool {
 	}
 	if callErr != nil && syscall.Errno(callErr.(syscall.Errno)) == errorAlreadyExists {
 		windows.CloseHandle(windows.Handle(h))
-		focusExistingWindow()
 		return false
 	}
 	return true

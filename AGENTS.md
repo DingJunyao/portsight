@@ -6,10 +6,10 @@
 
 portsight：跨平台端口占用查看与进程结束工具。单二进制（免 cgo），CLI + GUI（go-gui）双形态，遇障才提权，先优雅后强杀。开源名 portsight，开发目录 E:\port_killer。
 
-- `main.go`：入口分流——GUI 模式、CLI 子命令、`--elevated-run` 提权子进程模式。
+- `main.go`：入口分流——GUI 模式、CLI 子命令、`--elevated-run` 提权子进程、`--elevated-agent` 常驻提权代理（CLI）、`--elevated-relaunch` 提权重启的 GUI 实例。
 - `internal/app`：模式路由；`internal/cli`：一次性命令（list/info/kill，交互与脚本双模式）。
 - `internal/core`：内核接缝——`List`/`Info`/`Terminate`、拒杀规则 `RefuseReason`、报告渲染 `ReportLines`；平台差异（套接字枚举/信号/taskkill）隔离在内核内。
-- `internal/gui`：go-gui 主界面（表格/详情/分割条/提权 UI）；`internal/elevate`：提权链路（Windows runas + UAC，Linux pkexec/sudo，macOS osascript）。
+- `internal/gui`：go-gui 主界面（表格/详情/分割条/提权 UI）；`internal/elevate`：提权链路（Windows runas + UAC，Linux pkexec/sudo，macOS osascript）。GUI 提权 = 以管理员权限重启自身（`--elevated-relaunch`，ADR-0002 第三次变更）；CLI 提权 = 常驻提权代理 `--elevated-agent`（授权一次全程复用，父进程退出/空闲 10 分钟自动消亡）或一次性文件模式兜底。
 - `cmd/guismoke`：soft 后端离线渲染 PNG，排版调试不依赖真窗口。
 - `docs/adr/`：架构决策（0001 技术栈、0002 遇障提权、0003 先优雅后强杀、0004 go-gui、0005 平台原生观感）；`docs/specs/`：需求规格（24 条用户故事）；`.scratch/portsight/tickets/`：任务票；`CONTEXT.md`：术语表。
 
@@ -72,6 +72,7 @@ go run ./cmd/guismoke <out.png>
 - 业务行为变化更新测试；测试不依赖网络和管理员权限（提权/拒杀路径用包级变量注入 fake，如 `elevate.RunElevatedKill`、`fakeKiller`）。
 - 真机 UAC 验收（弹授权框、提权杀 SYSTEM 进程）属于人工验收项，不放进自动化测试。
 - `--elevated-run` 模式是提权子进程：执行任务、写结果文件后退出，不进入主界面、不做单实例检查。
+- `--elevated-agent` 模式是常驻提权代理：监听 IPC 执行提权任务，不进入主界面、不做单实例检查；随父进程退出或空闲 10 分钟自动消亡。
 
 ## 操作边界
 
