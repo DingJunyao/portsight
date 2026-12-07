@@ -153,5 +153,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # release job 不 checkout 仓库，gh 需显式指定 repo 才能定位 release
-          gh release upload "${GITHUB_REF_NAME}" release/* --clobber -R "${GITHUB_REPOSITORY}"
+          # download-artifact 合并后 release/ 内含 Portsight.app 目录；目录不能作为
+          # release 资产上传，只传文件
+          find release -type f -print0 | xargs -0 gh release upload "${GITHUB_REF_NAME}" --clobber -R "${GITHUB_REPOSITORY}"
