@@ -138,6 +138,7 @@ jobs:
           cd dist
           # 所有文件（二进制/dmg）各出一份 .sha256；macOS 无 sha256sum 时退回 shasum
           for f in *; do
+            [ -f "$f" ] || continue
             sha256sum "$f" > "$f.sha256" || shasum -a 256 "$f" > "$f.sha256"
           done
 
