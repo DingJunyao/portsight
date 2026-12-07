@@ -153,4 +153,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "${GITHUB_REF_NAME}" release/* --clobber
+          # release job 不 checkout 仓库，gh 需显式指定 repo 才能定位 release
+          gh release upload "${GITHUB_REF_NAME}" release/* --clobber -R "${GITHUB_REPOSITORY}"
