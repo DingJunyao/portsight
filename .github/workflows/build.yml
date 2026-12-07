@@ -109,6 +109,8 @@ jobs:
           printf 'APPL????' > "dist/Portsight.app/Contents/PkgInfo"
           hdiutil create -volname Portsight -srcfolder "dist/Portsight.app" -ov -format UDZO \
             "dist/Portsight-${VERSION}-darwin-arm64.dmg"
+          # dmg 已承载 .app；移除散目录，避免 artifact/Release 混入 plist 等内部文件
+          rm -rf "dist/Portsight.app"
 
       - name: Test
         if: matrix.native
@@ -145,9 +147,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: portsight-${{ matrix.os }}-${{ matrix.goarch }}
-          path: |
-            dist/*
-            !dist/Portsight.app
+          path: dist/*
 
   release:
     if: github.event_name == 'release'
