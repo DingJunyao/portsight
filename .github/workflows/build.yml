@@ -12,36 +12,42 @@ jobs:
       matrix:
         include:
           - os: windows-latest
+            platform: windows
             goarch: amd64
-            out: portsight.exe
+            exe: .exe
             ldflags: '-s -w -H windowsgui'
             native: true
           - os: windows-latest
+            platform: windows
             goarch: arm64
-            out: portsight.exe
+            exe: .exe
             ldflags: '-s -w -H windowsgui'
             native: false
           - os: ubuntu-latest
+            platform: linux
             goarch: amd64
-            out: portsight
+            exe: ''
             ldflags: '-s -w'
             native: true
           - os: ubuntu-latest
+            platform: linux
             goarch: arm64
-            out: portsight
+            exe: ''
             ldflags: '-s -w'
             native: false
           # macOS GUI 仅支持 arm64（go-gui v0.101 框架限制，Intel Mac 不支持）；
           # darwin/amd64 产物为 CLI-only（GUI 启动时给出明确指引）
           - os: macos-latest
+            platform: darwin
             goarch: arm64
-            out: portsight
+            exe: ''
             ldflags: '-s -w'
             native: true
             app: true
           - os: macos-latest
+            platform: darwin
             goarch: amd64
-            out: portsight
+            exe: ''
             ldflags: '-s -w'
             # runner 是 arm64 机器，amd64 目标只交叉编译验证，不跑本地测试/冒烟
             native: false
@@ -66,18 +72,20 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
+          # 资产按 portsight-<版本>-<平台>-<架构> 命名，Release 上同名资产会互相覆盖
+          BIN="dist/portsight-${VERSION}-${{ matrix.platform }}-${{ matrix.goarch }}${{ matrix.exe }}"
           CGO_ENABLED=0 GOARCH=${{ matrix.goarch }} go build \
             -ldflags "${{ matrix.ldflags }} -X main.version=${VERSION}" \
-            -o "dist/${{ matrix.out }}" .
+            -o "$BIN" .
 
-      # macOS arm64 追加最小 .app 包：双击启动经 LaunchServices，不再拖出终端窗口；
-      # 裸二进制保留给 CLI 用户（从终端运行时终端窗口本就会保留，属正常行为）。
+      # macOS arm64 追加 .app 打包为 dmg（拖拽安装）；裸二进制资产另传给 CLI 用户
+      # （从终端运行时终端窗口本就会保留，属正常行为）。
       - name: Bundle macOS app
         if: matrix.app
         shell: bash
         run: |
           mkdir -p "dist/Portsight.app/Contents/MacOS" "dist/Portsight.app/Contents/Resources"
-          cp "dist/${{ matrix.out }}" "dist/Portsight.app/Contents/MacOS/portsight"
+          cp "dist/portsight-${VERSION}-darwin-arm64" "dist/Portsight.app/Contents/MacOS/portsight"
           cp assets/icon.icns "dist/Portsight.app/Contents/Resources/portsight.icns"
           cat > "dist/Portsight.app/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -99,7 +107,8 @@ jobs:
           </plist>
           PLIST
           printf 'APPL????' > "dist/Portsight.app/Contents/PkgInfo"
-          cd dist && zip -qry portsight-macos-arm64-app.zip Portsight.app && cd ..
+          hdiutil create -volname Portsight -srcfolder "dist/Portsight.app" -ov -format UDZO \
+            "dist/Portsight-${VERSION}-darwin-arm64.dmg"
 
       - name: Test
         if: matrix.native
@@ -113,7 +122,7 @@ jobs:
           PORTSIGHT_LANG: zh-CN
         run: |
           set -e
-          BIN="dist/${{ matrix.out }}"
+          BIN="dist/portsight-${VERSION}-${{ matrix.platform }}-${{ matrix.goarch }}${{ matrix.exe }}"
           python3 -m http.server 8799 >/dev/null 2>&1 &
           SRV=$!
           sleep 2
@@ -127,15 +136,17 @@ jobs:
         shell: bash
         run: |
           cd dist
-          sha256sum "${{ matrix.out }}" > "${{ matrix.out }}.sha256" || shasum -a 256 "${{ matrix.out }}" > "${{ matrix.out }}.sha256"
-          if [ -f portsight-macos-arm64-app.zip ]; then
-            sha256sum portsight-macos-arm64-app.zip > portsight-macos-arm64-app.zip.sha256 || shasum -a 256 portsight-macos-arm64-app.zip > portsight-macos-arm64-app.zip.sha256
-          fi
+          # 所有文件（二进制/dmg）各出一份 .sha256；macOS 无 sha256sum 时退回 shasum
+          for f in *; do
+            sha256sum "$f" > "$f.sha256" || shasum -a 256 "$f" > "$f.sha256"
+          done
 
       - uses: actions/upload-artifact@v4
         with:
           name: portsight-${{ matrix.os }}-${{ matrix.goarch }}
-          path: dist/*
+          path: |
+            dist/*
+            !dist/Portsight.app
 
   release:
     if: github.event_name == 'release'

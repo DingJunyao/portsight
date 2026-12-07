@@ -75,7 +75,7 @@ go run github.com/akavel/rsrc@v0.10.0 -ico assets/icon.ico -arch arm64 -o rsrc_w
 
 - Windows 构建必须带 `-H windowsgui`（否则双击出现黑框）；CLI 从 PowerShell 运行依赖 `main_windows.go` 的 AttachConsole 回附。
 - 图标：`assets/` 由 `cmd/icongen` 确定性绘制（PNG 受 .gitignore 全局忽略、`!assets/*.png` 白名单放行）；GUI 运行时窗口图标经 `assets.IconPNG`（go:embed）走 `WindowCfg.IconPNG`；macOS .app 图标由 CI 打包 `assets/icon.icns`。
-- CI（`.github/workflows/build.yml`）：6 目标矩阵构建 + 单测 + CLI 冒烟（起监听 → list 可见 → kill → 复查释放）+ SHA256；`v*` tag 自动创建草稿 Release。CI 尚未在真实远端跑过。
+- CI（`.github/workflows/build.yml`）：6 目标矩阵构建 + 单测 + CLI 冒烟（起监听 → list 可见 → kill → 复查释放）+ SHA256；发布 release 或手动 dispatch 触发；Release 资产按 `portsight-<版本>-<平台>-<架构>[.exe]` 命名，macOS 附 .app 打包的 dmg，各资产带同名 .sha256。CI 已在真实远端运行（2026-12-07 v1.0.0）。
 
 ## 测试与运行边界
 
