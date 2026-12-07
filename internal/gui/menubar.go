@@ -4,6 +4,8 @@ package gui
 
 import (
 	guilib "github.com/go-gui-org/go-gui/gui"
+
+	"portsight/internal/i18n"
 )
 
 // macOS 原生菜单栏（ADR-0005）：App 菜单（关于/退出 ⌘Q 由 go-gui
@@ -16,7 +18,7 @@ func installNativeMenubar(app *guilib.App, w *guilib.Window, version string) {
 	if err := w.RegisterCommands(
 		guilib.Command{
 			ID:       "view.refresh",
-			Label:    "刷新",
+			Label:    i18n.T("刷新"),
 			Shortcut: guilib.Shortcut{Key: guilib.KeyR, Modifiers: guilib.ModSuper},
 			Global:   true,
 			Execute: func(_ *guilib.Event, w *guilib.Window) {
@@ -25,7 +27,7 @@ func installNativeMenubar(app *guilib.App, w *guilib.Window, version string) {
 		},
 		guilib.Command{
 			ID:     "app.about",
-			Label:  "关于 portsight",
+			Label:  i18n.T("关于 portsight"),
 			Global: true,
 			Execute: func(_ *guilib.Event, w *guilib.Window) {
 				showAbout(w, version)
@@ -41,9 +43,9 @@ func installNativeMenubar(app *guilib.App, w *guilib.Window, version string) {
 		AboutActionID:     "app.about", // 关于项走自建对话框而非系统 About 面板
 		Menus: []guilib.NativeMenuCfg{
 			{
-				Title: "查看",
+				Title: i18n.T("查看"),
 				Items: []guilib.NativeMenuItemCfg{
-					{ID: "view.refresh", Text: "刷新", CommandID: "view.refresh",
+					{ID: "view.refresh", Text: i18n.T("刷新"), CommandID: "view.refresh",
 						Shortcut: guilib.Shortcut{Key: guilib.KeyR, Modifiers: guilib.ModSuper}},
 				},
 			},
@@ -56,14 +58,14 @@ func showAbout(w *guilib.Window, version string) {
 	w.Dialog(guilib.DialogCfg{
 		ID:         "about",
 		DialogType: guilib.DialogCustom,
-		Title:      "关于 portsight",
+		Title:      i18n.T("关于 portsight"),
 		// WithPadding(false) 之后对话框需显式内边距，否则内容贴边
 		Padding:  guilib.PaddingLarge,
 		MinWidth: guilib.Some(float32(320)),
 		CustomView: func(w *guilib.Window) guilib.View {
 			lines := []string{
 				"portsight " + version,
-				"跨平台端口占用查看与进程结束工具",
+				i18n.T("跨平台端口占用查看与进程结束工具"),
 				"Windows · Linux · macOS",
 			}
 			body := make([]guilib.View, 0, len(lines)+1)
@@ -77,7 +79,7 @@ func showAbout(w *guilib.Window, version string) {
 				Content: []guilib.View{
 					guilib.Button(guilib.ButtonCfg{
 						ID:       "about-ok",
-						Label:    "好",
+						Label:    i18n.T("好"),
 						Variant:  guilib.ButtonPrimary,
 						Padding:  guilib.PaddingMedium,
 						MinWidth: 88,

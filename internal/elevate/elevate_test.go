@@ -10,7 +10,14 @@ import (
 	"testing"
 
 	"portsight/internal/core"
+	"portsight/internal/i18n"
 )
+
+// TestMain 把语言钉成简体中文：错误文案断言不随宿主系统语言漂移。
+func TestMain(m *testing.M) {
+	i18n.SetLocale(i18n.ZHCN)
+	os.Exit(m.Run())
+}
 
 func TestJobJSONRoundTrip(t *testing.T) {
 	job := Job{

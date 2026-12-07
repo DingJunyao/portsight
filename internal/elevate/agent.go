@@ -4,13 +4,13 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"sync/atomic"
 	"time"
 
 	"portsight/internal/core"
+	"portsight/internal/i18n"
 )
 
 // 常驻提权代理（授权一次、全程复用，故事 12 的 2026-12-06 变更）：
@@ -47,7 +47,7 @@ func readFrame(r io.Reader) ([]byte, error) {
 	}
 	n := binary.LittleEndian.Uint32(head[:])
 	if n > 8<<20 {
-		return nil, errors.New("帧长度超限")
+		return nil, errors.New(i18n.T("帧长度超限"))
 	}
 	buf := make([]byte, n)
 	if _, err := io.ReadFull(r, buf); err != nil {
@@ -64,17 +64,17 @@ func runJob(job Job) JobResult {
 		result.Report = executeKillJob(job.Targets)
 	case "details":
 		if len(job.Ports) == 0 {
-			result.Err = "缺少端口参数"
+			result.Err = i18n.T("缺少端口参数")
 			break
 		}
 		d, err := core.DefaultLister.InfoMulti(job.Ports)
 		if err != nil {
-			result.Err = "读取详情失败: " + err.Error()
+			result.Err = i18n.T("读取详情失败: %s", err.Error())
 			break
 		}
 		result.Details = d
 	default:
-		result.Err = "未知任务: " + job.Action
+		result.Err = i18n.T("未知任务: %s", job.Action)
 	}
 	return result
 }
@@ -92,7 +92,7 @@ func jobTargets(targets []core.Occupancy) []JobTarget {
 func runJobSafe(job Job) (res JobResult) {
 	defer func() {
 		if r := recover(); r != nil {
-			res = JobResult{Err: fmt.Sprintf("提权进程异常: %v", r)}
+			res = JobResult{Err: i18n.T("提权进程异常: %v", r)}
 		}
 	}()
 	return runJob(job)
@@ -123,7 +123,7 @@ func handleAgentConn(c io.ReadWriteCloser) {
 		}
 		var job Job
 		if err := json.Unmarshal(data, &job); err != nil {
-			if replyAgent(c, JobResult{Err: "任务解析失败: " + err.Error()}) != nil {
+			if replyAgent(c, JobResult{Err: i18n.T("任务解析失败: %v", err)}) != nil {
 				return
 			}
 			continue

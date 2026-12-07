@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"portsight/internal/core"
+	"portsight/internal/i18n"
 )
 
 const (
@@ -52,7 +53,7 @@ func currentUserSID() (string, error) {
 // 任何启动失败先写进该文件，父进程读到后才能给出真实原因。
 func runAgentWindows(args []string) error {
 	if len(args) < 2 {
-		return errors.New("代理参数不足")
+		return errors.New(i18n.T("代理参数不足"))
 	}
 	ppid, _ := strconv.Atoi(args[0])
 	// DACL 只放行发起用户；SACL 加低完整性标签 + NoWriteUp：代理以高完整性
@@ -72,7 +73,7 @@ func runAgentWindows(args []string) error {
 	}
 	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
-		return report(fmt.Errorf("解析 SDDL 失败(%s): %v", sddl, err))
+		return report(fmt.Errorf(i18n.T("解析 SDDL 失败(%s): %v"), sddl, err))
 	}
 	sa := &windows.SecurityAttributes{
 		Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
@@ -98,13 +99,13 @@ func runAgentWindows(args []string) error {
 				c.Close()
 				return nil
 			}
-			return report(fmt.Errorf("创建命名管道失败: %v", err))
+			return report(fmt.Errorf(i18n.T("创建命名管道失败: %v"), err))
 		}
 		// 阻塞等连接；父进程在 ConnectNamedPipe 之前就拨号完成时返回
 		// ERROR_PIPE_CONNECTED，同样可用
 		if err := windows.ConnectNamedPipe(h, nil); err != nil && err != errorPipeConnected {
 			windows.CloseHandle(h)
-			return report(fmt.Errorf("等待代理连接失败: %v", err))
+			return report(fmt.Errorf(i18n.T("等待代理连接失败: %v"), err))
 		}
 		f := os.NewFile(uintptr(h), "portsight-agent-pipe")
 		handleAgentConn(f)
@@ -151,13 +152,13 @@ func launchAgentWindows() error {
 	ppid := os.Getpid()
 	sid, err := currentUserSID()
 	if err != nil {
-		return fmt.Errorf("读取当前用户 SID 失败: %v", err)
+		return fmt.Errorf(i18n.T("读取当前用户 SID 失败: %v"), err)
 	}
 	// 代理诊断文件：子进程任何启动失败先写这里，父进程「未启动」时读取展示
 	// （GUI 子系统子进程没有可见的 stderr）
 	dir, derr := pickHandbackDir()
 	if derr != nil {
-		return fmt.Errorf("创建诊断文件失败: %v", derr)
+		return fmt.Errorf(i18n.T("创建诊断文件失败: %v"), derr)
 	}
 	errLog := filepath.Join(dir, fmt.Sprintf("portsight-agent-err-%d-%d.log",
 		os.Getpid(), handbackSeq.Add(1)))
@@ -177,9 +178,9 @@ func launchAgentWindows() error {
 	ret, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&se)))
 	if ret == 0 {
 		if errors.Is(callErr, errorCancelled) {
-			return errors.New("已取消授权")
+			return errors.New(i18n.T("已取消授权"))
 		}
-		return fmt.Errorf("提权代理启动失败(%s): %v", exe, callErr)
+		return fmt.Errorf(i18n.T("提权代理启动失败(%s): %v"), exe, callErr)
 	}
 	defer windows.CloseHandle(se.hProcess)
 	defer os.Remove(errLog)
@@ -191,14 +192,14 @@ func launchAgentWindows() error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return errors.New("等待提权代理上线超时（90 秒）")
+			return errors.New(i18n.T("等待提权代理上线超时（90 秒）"))
 		}
 		// 子进程已退出但管道未上线 = 启动失败：读诊断文件给出真实原因
 		if s, _ := windows.WaitForSingleObject(se.hProcess, uint32(agentPollInterval.Milliseconds())); s == windows.WAIT_OBJECT_0 {
 			if b, rerr := os.ReadFile(errLog); rerr == nil && len(strings.TrimSpace(string(b))) > 0 {
-				return fmt.Errorf("提权代理未启动: %s", strings.TrimSpace(string(b)))
+				return fmt.Errorf(i18n.T("提权代理未启动: %s"), strings.TrimSpace(string(b)))
 			}
-			return errors.New("提权代理未启动（授权可能已取消）")
+			return errors.New(i18n.T("提权代理未启动（授权可能已取消）"))
 		}
 	}
 }

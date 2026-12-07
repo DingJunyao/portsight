@@ -10,6 +10,7 @@ import (
 
 	"portsight/internal/core"
 	"portsight/internal/elevate"
+	"portsight/internal/i18n"
 
 	"golang.org/x/term"
 )
@@ -58,13 +59,13 @@ func runKillWith(d killDeps, args []string) int {
 		}
 		n, err := strconv.ParseUint(a, 10, 16)
 		if err != nil || n == 0 {
-			fmt.Fprintf(d.errW, "kill: 无效参数 %q（端口 1-65535，或 --yes/--dry-run）\n", a)
+			fmt.Fprintln(d.errW, i18n.T("kill: 无效参数 %q（端口 1-65535，或 --yes/--dry-run）", a))
 			return 1
 		}
 		ports = append(ports, uint16(n))
 	}
 	if len(ports) == 0 {
-		fmt.Fprintln(d.errW, "kill: 需要端口参数，如 portsight kill 8080")
+		fmt.Fprintln(d.errW, i18n.T("kill: 需要端口参数，如 portsight kill 8080"))
 		return 1
 	}
 
@@ -75,7 +76,7 @@ func runKillWith(d killDeps, args []string) int {
 	}
 	if len(rows) == 0 {
 		for _, p := range ports {
-			fmt.Fprintf(d.out, "端口 %d 无占用\n", p)
+			fmt.Fprintln(d.out, i18n.T("端口 %d 无占用", p))
 		}
 		return 0
 	}
@@ -98,7 +99,7 @@ func runKillWith(d killDeps, args []string) int {
 	case d.isTTY && d.in != nil:
 		opts.Confirm = func([]core.Occupancy) bool { return confirmPrompt(d, rows) }
 	default:
-		fmt.Fprintln(d.errW, "kill: 脚本模式（stdin 非终端）需要 --yes 才会结束进程，本次拒绝执行")
+		fmt.Fprintln(d.errW, i18n.T("kill: 脚本模式（stdin 非终端）需要 --yes 才会结束进程，本次拒绝执行"))
 		return 1
 	}
 
@@ -145,7 +146,7 @@ func needsElevation(targets []killTarget) bool {
 
 // previewKill dry-run 预览：只展示目标，不提权、不发信号。
 func previewKill(d killDeps, targets []killTarget) int {
-	fmt.Fprintln(d.out, "将结束以下进程（--dry-run 预览，未执行任何终止）:")
+	fmt.Fprintln(d.out, i18n.T("将结束以下进程（--dry-run 预览，未执行任何终止）:"))
 	seen := map[int32]bool{}
 	var unknown []uint16
 	unknownSeen := map[uint16]bool{}
@@ -162,10 +163,10 @@ func previewKill(d killDeps, targets []killTarget) int {
 		}
 		seen[t.occ.PID] = true
 		name := cliName(t.occ.ProcessName, t.occ.NeedsElevation)
-		fmt.Fprintf(d.out, "  PID %d  %s  端口 %d\n", t.occ.PID, name, t.occ.Port)
+		fmt.Fprintln(d.out, i18n.T("  PID %d  %s  端口 %d", t.occ.PID, name, t.occ.Port))
 	}
 	for _, p := range unknown {
-		fmt.Fprintf(d.out, "  端口 %d 的占用进程需提权识别（--dry-run 不执行提权）\n", p)
+		fmt.Fprintln(d.out, i18n.T("  端口 %d 的占用进程需提权识别（--dry-run 不执行提权）", p))
 	}
 	return 0
 }
@@ -182,13 +183,13 @@ func runKillElevatedFlow(d killDeps, targets []killTarget, assumeYes bool) int {
 	if hasUnknownIdentity(targets) {
 		if !assumeYes {
 			if !interactive {
-				fmt.Fprintln(d.errW, "kill: 目标进程身份需要管理员权限识别。请在交互模式确认，或加 --yes（脚本模式）后重试")
+				fmt.Fprintln(d.errW, i18n.T("kill: 目标进程身份需要管理员权限识别。请在交互模式确认，或加 --yes（脚本模式）后重试"))
 				return 1
 			}
 			unk := unknownPorts(targets)
-			fmt.Fprintf(d.out, "以下端口的占用进程需要管理员权限才能识别：%s\n", portList(unk))
-			if !askYes(d.out, d.in, "提权识别进程信息? [y/N] ") {
-				fmt.Fprintln(d.out, "已取消")
+			fmt.Fprintln(d.out, i18n.T("以下端口的占用进程需要管理员权限才能识别：%s", portList(unk)))
+			if !askYes(d.out, d.in, i18n.T("提权识别进程信息? [y/N] ")) {
+				fmt.Fprintln(d.out, i18n.T("已取消"))
 				return 1
 			}
 		}
@@ -200,7 +201,7 @@ func runKillElevatedFlow(d killDeps, targets []killTarget, assumeYes bool) int {
 		}
 		targets = mergeResolvedTargets(d, targets, resolved)
 		if len(targets) == 0 {
-			fmt.Fprintln(d.out, "端口占用已变化，没有可结束的目标")
+			fmt.Fprintln(d.out, i18n.T("端口占用已变化，没有可结束的目标"))
 			return 0
 		}
 	}
@@ -208,12 +209,12 @@ func runKillElevatedFlow(d killDeps, targets []killTarget, assumeYes bool) int {
 	// 第二步：确认具体进程（--yes 跳过；脚本模式必须 --yes）。
 	if !assumeYes {
 		if !interactive {
-			fmt.Fprintln(d.errW, "kill: 目标需要管理员权限。请在交互模式确认后重试，或加 --yes（脚本模式）")
+			fmt.Fprintln(d.errW, i18n.T("kill: 目标需要管理员权限。请在交互模式确认后重试，或加 --yes（脚本模式）"))
 			return 1
 		}
 		printKillTargets(d, targets)
-		if !askYes(d.out, d.in, "确认结束? [y/N] ") {
-			fmt.Fprintln(d.out, "已取消")
+		if !askYes(d.out, d.in, i18n.T("确认结束? [y/N] ")) {
+			fmt.Fprintln(d.out, i18n.T("已取消"))
 			return 1
 		}
 	} else {
@@ -294,26 +295,26 @@ func mergeResolvedTargets(d killDeps, targets []killTarget, details []core.Proce
 		}
 	}
 	for p := range missing {
-		fmt.Fprintf(d.out, "端口 %d 的占用已变化（提权后仍无法识别），已跳过\n", p)
+		fmt.Fprintln(d.out, i18n.T("端口 %d 的占用已变化（提权后仍无法识别），已跳过", p))
 	}
 	return out
 }
 
 // printKillTargets 按进程合并展示将要结束的目标（故事 6：确认列表按进程合并）。
 func printKillTargets(d killDeps, targets []killTarget) {
-	fmt.Fprintln(d.out, "将结束以下进程:")
+	fmt.Fprintln(d.out, i18n.T("将结束以下进程:"))
 	seen := map[int32]bool{}
 	for _, t := range targets {
 		if seen[t.occ.PID] {
 			continue
 		}
 		seen[t.occ.PID] = true
-		fmt.Fprintf(d.out, "  PID %d  %s  端口 %d\n", t.occ.PID, t.occ.ProcessName, t.occ.Port)
+		fmt.Fprintln(d.out, i18n.T("  PID %d  %s  端口 %d", t.occ.PID, t.occ.ProcessName, t.occ.Port))
 		if t.exe != "" {
-			fmt.Fprintf(d.out, "    路径: %s\n", t.exe)
+			fmt.Fprintln(d.out, i18n.T("    路径: %s", t.exe))
 		}
 		if t.cmdline != "" {
-			fmt.Fprintf(d.out, "    命令行: %s\n", t.cmdline)
+			fmt.Fprintln(d.out, i18n.T("    命令行: %s", t.cmdline))
 		}
 	}
 }
@@ -321,9 +322,9 @@ func printKillTargets(d killDeps, targets []killTarget) {
 // reportKill 输出终止报告（本地执行与提权执行共用），返回退出码。
 func reportKill(d killDeps, rep core.TerminateReport, dryRun bool) int {
 	if dryRun {
-		fmt.Fprintln(d.out, "将结束以下进程（--dry-run 预览，未执行任何终止）:")
+		fmt.Fprintln(d.out, i18n.T("将结束以下进程（--dry-run 预览，未执行任何终止）:"))
 		for _, r := range rep.Results {
-			fmt.Fprintf(d.out, "  PID %d  %s  端口 %d\n", r.PID, r.ProcessName, r.Port)
+			fmt.Fprintln(d.out, i18n.T("  PID %d  %s  端口 %d", r.PID, r.ProcessName, r.Port))
 		}
 		return 0
 	}
@@ -348,16 +349,16 @@ func reportKill(d killDeps, rep core.TerminateReport, dryRun bool) int {
 }
 
 func confirmPrompt(d killDeps, rows []core.VerboseRow) bool {
-	fmt.Fprintln(d.out, "将结束以下进程:")
+	fmt.Fprintln(d.out, i18n.T("将结束以下进程:"))
 	seen := map[int32]bool{}
 	for _, r := range rows {
 		if seen[r.PID] {
 			continue
 		}
 		seen[r.PID] = true
-		fmt.Fprintf(d.out, "  PID %d  %s  %s\n", r.PID, r.ProcessName, r.Exe)
+		fmt.Fprintln(d.out, i18n.T("  PID %d  %s  %s", r.PID, r.ProcessName, r.Exe))
 	}
-	return askYes(d.out, d.in, "确认结束? [y/N] ")
+	return askYes(d.out, d.in, i18n.T("确认结束? [y/N] "))
 }
 
 // askYes 交互确认（脚本模式不会走到这里；调用方先判定 isTTY）。

@@ -78,6 +78,7 @@ jobs:
         run: |
           mkdir -p "dist/Portsight.app/Contents/MacOS" "dist/Portsight.app/Contents/Resources"
           cp "dist/${{ matrix.out }}" "dist/Portsight.app/Contents/MacOS/portsight"
+          cp assets/icon.icns "dist/Portsight.app/Contents/Resources/portsight.icns"
           cat > "dist/Portsight.app/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -86,6 +87,7 @@ jobs:
             <key>CFBundleName</key><string>Portsight</string>
             <key>CFBundleDisplayName</key><string>Portsight</string>
             <key>CFBundleIdentifier</key><string>io.portsight.app</string>
+            <key>CFBundleIconFile</key><string>portsight</string>
             <key>CFBundleVersion</key><string>${VERSION}</string>
             <key>CFBundleShortVersionString</key><string>${VERSION}</string>
             <key>CFBundleExecutable</key><string>portsight</string>

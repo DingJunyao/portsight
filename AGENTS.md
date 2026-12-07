@@ -11,6 +11,7 @@ portsight：跨平台端口占用查看与进程结束工具。单二进制（�
 - `internal/core`：内核接缝——`List`/`Info`/`Terminate`、拒杀规则 `RefuseReason`、报告渲染 `ReportLines`；平台差异（套接字枚举/信号/taskkill）隔离在内核内。
 - `internal/gui`：go-gui 主界面（表格/详情/分割条/提权 UI）；`internal/elevate`：提权链路（Windows runas + UAC，Linux pkexec/sudo，macOS osascript）。GUI 提权 = 以管理员权限重启自身（`--elevated-relaunch`，ADR-0002 第三次变更）；CLI 提权 = 常驻提权代理 `--elevated-agent`（授权一次全程复用，父进程退出/空闲 10 分钟自动消亡）或一次性文件模式兜底。
 - `cmd/guismoke`：soft 后端离线渲染 PNG，排版调试不依赖真窗口。
+- `cmd/icongen`：纯 Go 图标生成器（确定性绘制），产出 `assets/` 的 PNG/ICO/ICNS；根目录 `rsrc_windows_*.syso` 内嵌 Windows exe 图标，随 `go build` 自动链接。
 - `docs/adr/`：架构决策（0001 技术栈、0002 遇障提权、0003 先优雅后强杀、0004 go-gui、0005 平台原生观感）；`docs/specs/`：需求规格（24 条用户故事）；`.scratch/portsight/tickets/`：任务票；`CONTEXT.md`：术语表。
 
 ## 任务处理
@@ -62,9 +63,18 @@ CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build ./...
 
 # GUI 离线渲染调试（输出 PNG 到指定路径）
 go run ./cmd/guismoke <out.png>
+
+# 重新生成图标资产（assets/ 的 PNG/ICO/ICNS 与各尺寸预览；改图形后重跑）
+go run ./cmd/icongen -out assets -preview .scratch/icon-preview
+
+# 图标改动后同步 Windows 资源对象（icongen 生成 icon.ico 后执行；
+# rsrc_windows_*.syso 入库，go build 自动内嵌 exe 图标）
+go run github.com/akavel/rsrc@v0.10.0 -ico assets/icon.ico -arch amd64 -o rsrc_windows_amd64.syso
+go run github.com/akavel/rsrc@v0.10.0 -ico assets/icon.ico -arch arm64 -o rsrc_windows_arm64.syso
 ```
 
 - Windows 构建必须带 `-H windowsgui`（否则双击出现黑框）；CLI 从 PowerShell 运行依赖 `main_windows.go` 的 AttachConsole 回附。
+- 图标：`assets/` 由 `cmd/icongen` 确定性绘制（PNG 受 .gitignore 全局忽略、`!assets/*.png` 白名单放行）；GUI 运行时窗口图标经 `assets.IconPNG`（go:embed）走 `WindowCfg.IconPNG`；macOS .app 图标由 CI 打包 `assets/icon.icns`。
 - CI（`.github/workflows/build.yml`）：6 目标矩阵构建 + 单测 + CLI 冒烟（起监听 → list 可见 → kill → 复查释放）+ SHA256；`v*` tag 自动创建草稿 Release。CI 尚未在真实远端跑过。
 
 ## 测试与运行边界

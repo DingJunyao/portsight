@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"portsight/internal/i18n"
 )
 
 // TerminatorImpl 隔离平台终止手段，测试注入 fake。
@@ -131,7 +133,7 @@ func (t *Terminator) Terminate(targets []Occupancy, opts TerminateOptions) Termi
 func RefuseReason(pid int32) string {
 	// PID <= 1（init/idle）与 PID 4（Windows System / Linux 内核线程）都属系统进程。
 	if pid <= 1 || pid == 4 {
-		return fmt.Sprintf("拒绝: 系统进程不可结束（PID %d）", pid)
+		return i18n.T("拒绝: 系统进程不可结束（PID %d）", pid)
 	}
 	return ""
 }
@@ -146,13 +148,13 @@ func (t *Terminator) killOne(tg Occupancy, opts TerminateOptions) TerminateResul
 	}
 	if tg.PID == t.self {
 		res.Refused = true
-		res.Err = errors.New("拒绝: 不能结束 portsight 自身进程")
+		res.Err = errors.New(i18n.T("拒绝: 不能结束 portsight 自身进程"))
 		return res
 	}
 	if !t.killer.Alive(tg.PID) {
 		res.Killed = true
 		res.Graceful = true
-		res.Note = "进程已自行退出"
+		res.Note = i18n.T("进程已自行退出")
 		return res
 	}
 	if err := t.killer.Grace(tg.PID); err == nil {
@@ -168,7 +170,7 @@ func (t *Terminator) killOne(tg Occupancy, opts TerminateOptions) TerminateResul
 		if !t.killer.Alive(tg.PID) {
 			res.Killed = true
 			res.Graceful = true
-			res.Note = "进程在终止过程中退出"
+			res.Note = i18n.T("进程在终止过程中退出")
 			return res
 		}
 		res.Err = err
@@ -178,7 +180,7 @@ func (t *Terminator) killOne(tg Occupancy, opts TerminateOptions) TerminateResul
 		res.Killed = true
 		return res
 	}
-	res.Err = errors.New("强杀后进程仍存活")
+	res.Err = errors.New(i18n.T("强杀后进程仍存活"))
 	return res
 }
 
@@ -226,28 +228,28 @@ func ReportLines(rep TerminateReport) []string {
 	for _, r := range rep.Results {
 		switch {
 		case r.Skipped:
-			out = append(out, fmt.Sprintf("已跳过 PID %d (%s)", r.PID, r.ProcessName))
+			out = append(out, i18n.T("已跳过 PID %d (%s)", r.PID, r.ProcessName))
 		case r.Refused:
 			out = append(out, fmt.Sprintf("PID %d (%s) %v", r.PID, r.ProcessName, r.Err))
 		case r.Err != nil:
-			out = append(out, fmt.Sprintf("PID %d (%s) 失败: %v", r.PID, r.ProcessName, r.Err))
+			out = append(out, i18n.T("PID %d (%s) 失败: %v", r.PID, r.ProcessName, r.Err))
 		case r.Killed:
-			mode := "强杀"
+			mode := i18n.T("强杀")
 			if r.Graceful {
-				mode = "优雅"
+				mode = i18n.T("优雅")
 			}
 			note := ""
 			if r.Note != "" {
-				note = "（" + r.Note + "）"
+				note = i18n.T("（%s）", r.Note)
 			}
-			out = append(out, fmt.Sprintf("PID %d (%s) 已结束 [%s]%s", r.PID, r.ProcessName, mode, note))
+			out = append(out, i18n.T("PID %d (%s) 已结束 [%s]%s", r.PID, r.ProcessName, mode, note))
 		}
 	}
 	for _, rc := range rep.Recheck {
 		if rc.Released {
-			out = append(out, fmt.Sprintf("端口 %d 已释放", rc.Port))
+			out = append(out, i18n.T("端口 %d 已释放", rc.Port))
 		} else {
-			out = append(out, fmt.Sprintf("端口 %d 仍被占用", rc.Port))
+			out = append(out, i18n.T("端口 %d 仍被占用", rc.Port))
 		}
 	}
 	return out

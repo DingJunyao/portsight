@@ -10,11 +10,14 @@ import (
 
 	"portsight/internal/core"
 	"portsight/internal/elevate"
+	"portsight/internal/i18n"
 )
 
-// TestMain 把管理员判定钉成「非管理员」：CLI 测试的提权分流不依赖运行身份。
+// TestMain 把管理员判定钉成「非管理员」、语言钉成简体中文：CLI 测试的
+// 提权分流与文案断言不依赖运行身份和宿主系统语言。
 func TestMain(m *testing.M) {
 	core.CurrentIsAdmin = func() bool { return false }
+	i18n.SetLocale(i18n.ZHCN)
 	os.Exit(m.Run())
 }
 

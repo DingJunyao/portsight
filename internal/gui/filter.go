@@ -1,18 +1,23 @@
 package gui
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	"portsight/internal/core"
+	"portsight/internal/i18n"
 )
 
-var (
-	scopeLabels    = []string{"监听", "监听+连接", "全部"}
-	intervalLabels = []string{"手动", "每 2 秒", "每 5 秒", "每 10 秒"}
-)
+// scopeLabels/intervalLabels 按当前语言取下拉框标签（函数而非包级变量：
+// 语言在进程内钉死后标签才确定，测试注入语言后取值仍正确）。
+func scopeLabels() []string {
+	return []string{i18n.T("监听"), i18n.T("监听+连接"), i18n.T("全部")}
+}
+
+func intervalLabels() []string {
+	return []string{i18n.T("手动"), i18n.T("每 2 秒"), i18n.T("每 5 秒"), i18n.T("每 10 秒")}
+}
 
 // filterEntries 按查询串过滤：匹配端口、进程名、PID（大小写不敏感的子串匹配）。
 func filterEntries(entries []core.Occupancy, query string) []core.Occupancy {
@@ -34,9 +39,9 @@ func filterEntries(entries []core.Occupancy, query string) []core.Occupancy {
 // scopeFromLabel 三档过滤器标签映射。
 func scopeFromLabel(s string) core.Scope {
 	switch s {
-	case scopeLabels[1]:
+	case i18n.T("监听+连接"):
 		return core.WithConnections
-	case scopeLabels[2]:
+	case i18n.T("全部"):
 		return core.All
 	default:
 		return core.Listen
@@ -46,11 +51,11 @@ func scopeFromLabel(s string) core.Scope {
 // intervalFromLabel 刷新间隔标签映射，0 表示仅手动。
 func intervalFromLabel(s string) time.Duration {
 	switch s {
-	case intervalLabels[1]:
+	case i18n.T("每 2 秒"):
 		return 2 * time.Second
-	case intervalLabels[2]:
+	case i18n.T("每 5 秒"):
 		return 5 * time.Second
-	case intervalLabels[3]:
+	case i18n.T("每 10 秒"):
 		return 10 * time.Second
 	default:
 		return 0
@@ -72,12 +77,12 @@ func hasBlockedEntry(entries []core.Occupancy) bool {
 func statusText(total, shown int, loading bool, err error) string {
 	switch {
 	case loading:
-		return "加载中…"
+		return i18n.T("加载中…")
 	case err != nil:
-		return fmt.Sprintf("查询失败: %v", err)
+		return i18n.T("查询失败: %v", err)
 	case total == 0:
-		return "无占用"
+		return i18n.T("无占用")
 	default:
-		return fmt.Sprintf("共 %d 个占用，显示 %d 个", total, shown)
+		return i18n.T("共 %d 个占用，显示 %d 个", total, shown)
 	}
 }

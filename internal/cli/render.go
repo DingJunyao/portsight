@@ -8,6 +8,7 @@ import (
 	"text/tabwriter"
 
 	"portsight/internal/core"
+	"portsight/internal/i18n"
 )
 
 type listOpts struct {
@@ -45,7 +46,7 @@ func parseListArgs(args []string) (listOpts, error) {
 func renderList(entries []core.Occupancy) string {
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "端口\t协议\t进程名\tPID\t用户\t监听地址")
+	fmt.Fprintln(w, i18n.T("端口\t协议\t进程名\tPID\t用户\t监听地址"))
 	for _, o := range entries {
 		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\n", o.Port, o.Protocol, cliName(o.ProcessName, o.NeedsElevation), pidCell(o.PID), o.User, o.Addr)
 	}
@@ -57,7 +58,7 @@ func renderList(entries []core.Occupancy) string {
 func renderVerbose(rows []core.VerboseRow) string {
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "端口\t协议\t进程名\tPID\t用户\t监听地址\t路径\t命令行")
+	fmt.Fprintln(w, i18n.T("端口\t协议\t进程名\tPID\t用户\t监听地址\t路径\t命令行"))
 	for _, r := range rows {
 		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			r.Port, r.Protocol, cliName(r.ProcessName, r.NeedsElevation), pidCell(r.PID), r.User, r.Addr, r.Exe, r.Cmdline)
@@ -75,25 +76,26 @@ func pidCell(pid int32) string {
 }
 
 // renderInfo 输出 info 下钻详情卡（按进程合并，多地址一行）。
+// 各标签行以空格手工对齐到同一列（全角标签按两列宽计）。
 func renderInfo(details []core.ProcessDetail) string {
 	var b strings.Builder
 	for i, d := range details {
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		fmt.Fprintf(&b, "端口 %d (%s)\n", d.Port, d.Protocol)
-		fmt.Fprintf(&b, "  进程名:    %s\n", d.ProcessName)
-		fmt.Fprintf(&b, "  PID:       %s\n", pidCell(d.PID))
-		fmt.Fprintf(&b, "  用户:      %s\n", d.User)
-		fmt.Fprintf(&b, "  监听地址:  %s\n", strings.Join(d.Addrs, ", "))
-		fmt.Fprintf(&b, "  路径:      %s\n", d.Exe)
-		fmt.Fprintf(&b, "  命令行:    %s\n", d.Cmdline)
-		fmt.Fprintf(&b, "  启动时间:  %s\n", core.FormatTime(d.StartTime))
+		fmt.Fprintf(&b, "%s\n", i18n.T("端口 %d (%s)", d.Port, d.Protocol))
+		fmt.Fprintf(&b, "%s\n", i18n.T("  进程名:    %s", d.ProcessName))
+		fmt.Fprintf(&b, "%s\n", i18n.T("  PID:       %s", pidCell(d.PID)))
+		fmt.Fprintf(&b, "%s\n", i18n.T("  用户:      %s", d.User))
+		fmt.Fprintf(&b, "%s\n", i18n.T("  监听地址:  %s", strings.Join(d.Addrs, ", ")))
+		fmt.Fprintf(&b, "%s\n", i18n.T("  路径:      %s", d.Exe))
+		fmt.Fprintf(&b, "%s\n", i18n.T("  命令行:    %s", d.Cmdline))
+		fmt.Fprintf(&b, "%s\n", i18n.T("  启动时间:  %s", core.FormatTime(d.StartTime)))
 		parent := "-"
 		if d.ParentPID > 0 {
 			parent = fmt.Sprintf("%d (%s)", d.ParentPID, d.ParentName)
 		}
-		fmt.Fprintf(&b, "  父进程:    %s\n", parent)
+		fmt.Fprintf(&b, "%s\n", i18n.T("  父进程:    %s", parent))
 	}
 	return b.String()
 }
@@ -101,7 +103,7 @@ func renderInfo(details []core.ProcessDetail) string {
 // cliName 需提权条目在列表里带标记（故事 11）。
 func cliName(name string, needsElevation bool) string {
 	if needsElevation {
-		return name + " [需提权]"
+		return name + " " + i18n.T("[需提权]")
 	}
 	return name
 }
@@ -120,7 +122,7 @@ func runList(args []string) int {
 			return 1
 		}
 		if len(rows) == 0 {
-			fmt.Println("无占用")
+			fmt.Println(i18n.T("无占用"))
 			return 0
 		}
 		if opts.jsonOut {
@@ -137,7 +139,7 @@ func runList(args []string) int {
 		return 1
 	}
 	if len(entries) == 0 {
-		fmt.Println("无占用")
+		fmt.Println(i18n.T("无占用"))
 		return 0
 	}
 	if opts.jsonOut {

@@ -5,4 +5,6 @@
 bin/
 /dist/
 *.png
+# 图标资产经 go:embed 入库与 README 引用，其余 PNG（调试渲染输出）仍忽略
+!assets/*.png
 __debug_bin.exe

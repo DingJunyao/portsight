@@ -15,6 +15,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"portsight/internal/i18n"
 )
 
 const (
@@ -89,9 +91,9 @@ func relaunchElevatedWindows() error {
 	ret, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&se)))
 	if ret == 0 {
 		if errors.Is(callErr, errorCancelled) {
-			return errors.New("已取消授权")
+			return errors.New(i18n.T("已取消授权"))
 		}
-		return fmt.Errorf("提权启动失败(%s): %v", exe, callErr)
+		return fmt.Errorf(i18n.T("提权启动失败(%s): %v"), exe, callErr)
 	}
 	return nil
 }
@@ -131,7 +133,7 @@ func writeFileHandback(path string, data []byte) error {
 				if werr == nil {
 					return nil
 				}
-				return fmt.Errorf("写 %s: %v", path, werr)
+				return fmt.Errorf(i18n.T("写 %s: %v"), path, werr)
 			}
 			serr = cerr
 		} else {
@@ -141,7 +143,7 @@ func writeFileHandback(path string, data []byte) error {
 	// SDDL 创建被拒时退回默认 ACL（对齐旧行为，提权流程至少能继续）；
 	// 两条路都失败才向上报错，路径与两个错误都带全
 	if ferr := os.WriteFile(path, data, 0o600); ferr != nil {
-		return fmt.Errorf("创建 %s: %v（退回默认 ACL 也失败: %v）", path, serr, ferr)
+		return fmt.Errorf(i18n.T("创建 %s: %v（退回默认 ACL 也失败: %v）"), path, serr, ferr)
 	}
 	return nil
 }
@@ -191,7 +193,7 @@ func runElevatedJob(job Job) (JobResult, error) {
 	// 默认令牌 DACL 读不到父进程的文件
 	dir, err := pickHandbackDir()
 	if err != nil {
-		return JobResult{}, fmt.Errorf("创建任务文件失败: %v", err)
+		return JobResult{}, fmt.Errorf(i18n.T("创建任务文件失败: %v"), err)
 	}
 	jobPath := filepath.Join(dir, fmt.Sprintf("portsight-job-%d-%d-%d.json",
 		os.Getpid(), handbackSeq.Add(1), time.Now().UnixNano()))
@@ -202,7 +204,7 @@ func runElevatedJob(job Job) (JobResult, error) {
 		return JobResult{}, err
 	}
 	if err := writeFileHandback(jobPath, jobData); err != nil {
-		return JobResult{}, fmt.Errorf("创建任务文件失败: %v", err)
+		return JobResult{}, fmt.Errorf(i18n.T("创建任务文件失败: %v"), err)
 	}
 	defer os.Remove(jobPath)
 	defer os.Remove(resultPath)
@@ -223,20 +225,20 @@ func runElevatedJob(job Job) (JobResult, error) {
 	ret, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&se)))
 	if ret == 0 {
 		if errors.Is(callErr, errorCancelled) {
-			return JobResult{}, errors.New("已取消授权")
+			return JobResult{}, errors.New(i18n.T("已取消授权"))
 		}
 		// 带上 exe 路径：ShellExecuteEx 的 bare errno（如 Access is denied）
 		// 无法区分是启动被安全策略拦截还是文件问题
-		return JobResult{}, fmt.Errorf("提权启动失败(%s): %v", exe, callErr)
+		return JobResult{}, fmt.Errorf(i18n.T("提权启动失败(%s): %v"), exe, callErr)
 	}
 	if se.hProcess == 0 {
-		return JobResult{}, errors.New("提权进程句柄不可用")
+		return JobResult{}, errors.New(i18n.T("提权进程句柄不可用"))
 	}
 
 	waitRet, _, _ := procWaitForSingleObject.Call(uintptr(se.hProcess), elevatedWaitMs)
 	if waitRet != 0 {
 		windows.CloseHandle(se.hProcess)
-		return JobResult{}, errors.New("提权进程执行超时（30 秒）")
+		return JobResult{}, errors.New(i18n.T("提权进程执行超时（30 秒）"))
 	}
 	var exitCode uint32
 	procGetExitCodeProcess.Call(uintptr(se.hProcess), uintptr(unsafe.Pointer(&exitCode)))
@@ -244,16 +246,16 @@ func runElevatedJob(job Job) (JobResult, error) {
 
 	resultData, err := os.ReadFile(resultPath)
 	if err != nil {
-		return JobResult{}, fmt.Errorf("读取提权结果失败: %w", err)
+		return JobResult{}, fmt.Errorf(i18n.T("读取提权结果失败: %w"), err)
 	}
 	// 空结果 = 提权副本跑完但没写出任何内容：给出可诊断信息而非裸 JSON 错
 	if len(strings.TrimSpace(string(resultData))) == 0 {
-		return JobResult{}, errors.New("提权副本没有回传结果（任务已授权执行但结果文件为空）；请重试")
+		return JobResult{}, errors.New(i18n.T("提权副本没有回传结果（任务已授权执行但结果文件为空）；请重试"))
 	}
 	os.Remove(resultPath)
 	var result JobResult
 	if err := json.Unmarshal(resultData, &result); err != nil {
-		return JobResult{}, fmt.Errorf("解析提权结果失败: %w", err)
+		return JobResult{}, fmt.Errorf(i18n.T("解析提权结果失败: %w"), err)
 	}
 	return result, nil
 }

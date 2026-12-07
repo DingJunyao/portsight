@@ -8,6 +8,7 @@ import (
 	"portsight/internal/cli"
 	"portsight/internal/elevate"
 	"portsight/internal/gui"
+	"portsight/internal/i18n"
 )
 
 var version = "v0.1.0"
@@ -24,7 +25,7 @@ func main() {
 			resultPath = args[2]
 		}
 		if err := elevate.ExecuteJob(args[1], resultPath); err != nil {
-			fmt.Fprintf(os.Stderr, "提权任务失败: %v\n", err)
+			fmt.Fprintln(os.Stderr, i18n.T("提权任务失败: %v", err))
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -33,7 +34,7 @@ func main() {
 	// 不再逐操作弹框；父进程退出或空闲 10 分钟自动消亡
 	if len(args) >= 2 && args[0] == "--elevated-agent" {
 		if err := elevate.RunAgent(args[1:]); err != nil {
-			fmt.Fprintf(os.Stderr, "提权代理失败: %v\n", err)
+			fmt.Fprintln(os.Stderr, i18n.T("提权代理失败: %v", err))
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -66,14 +67,14 @@ func run(args []string, relaunchWait bool) int {
 		printHelp()
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "未知命令 %q\n\n", sub)
+		fmt.Fprintf(os.Stderr, "%s\n\n", i18n.T("未知命令 %q", sub))
 		printHelp()
 		return 2
 	}
 }
 
 func printHelp() {
-	fmt.Print(`portsight — 查看端口占用并结束进程
+	fmt.Print(i18n.T(`portsight — 查看端口占用并结束进程
 
 用法:
   portsight                  打开 GUI 窗口
@@ -83,5 +84,5 @@ func printHelp() {
   portsight kill <端口...>    结束占用端口的进程（先优雅后强杀；脚本模式需 --yes；--dry-run 仅预览）
   portsight --version        显示版本
   portsight --help           显示本帮助
-`)
+`))
 }

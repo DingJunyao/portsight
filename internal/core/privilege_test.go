@@ -3,12 +3,16 @@ package core
 import (
 	"os"
 	"testing"
+
+	"portsight/internal/i18n"
 )
 
-// TestMain 把管理员判定钉成「非管理员」，让提权标记的测试不依赖运行身份。
+// TestMain 把管理员判定钉成「非管理员」、语言钉成简体中文，让提权标记
+// 与文案断言的测试不依赖运行身份和宿主系统语言。
 // 需要管理员视角的用例在用例内自行覆盖 CurrentIsAdmin。
 func TestMain(m *testing.M) {
 	CurrentIsAdmin = func() bool { return false }
+	i18n.SetLocale(i18n.ZHCN)
 	os.Exit(m.Run())
 }
 

@@ -17,6 +17,7 @@ import (
 	"strconv"
 
 	"portsight/internal/core"
+	"portsight/internal/i18n"
 )
 
 // JobTarget 用户确认过的终止目标：进程身份（PID）+ 它占用的端口。
@@ -60,35 +61,35 @@ var (
 	WriteResultJSON = writeJSON
 )
 
-var errNotImplemented = errors.New("当前平台提权暂未实现")
+var errNotImplemented = errors.New(i18n.T("当前平台提权暂未实现"))
 
 // AuthNotice 各平台提权确认提示（CLI 与 GUI 共用文案）。
 // 只有 Windows 叫 UAC；Linux 是 pkexec/sudo，macOS 是系统密码授权框。
 func AuthNotice() string {
 	switch runtime.GOOS {
 	case "windows":
-		return "此操作需要管理员权限，确认后将弹出 UAC 授权框。"
+		return i18n.T("此操作需要管理员权限，确认后将弹出 UAC 授权框。")
 	case "darwin":
-		return "此操作需要管理员权限，确认后将弹出系统密码授权框。"
+		return i18n.T("此操作需要管理员权限，确认后将弹出系统密码授权框。")
 	default:
-		return "此操作需要管理员权限，确认后将弹出系统授权框（pkexec）；纯终端环境改用 sudo。"
+		return i18n.T("此操作需要管理员权限，确认后将弹出系统授权框（pkexec）；纯终端环境改用 sudo。")
 	}
 }
 
 // SudoHint 提权失败/不可用时的可执行兜底建议。
 func SudoHint() string {
 	if runtime.GOOS == "windows" {
-		return "提示: 请以管理员身份重新运行 portsight 后重试"
+		return i18n.T("提示: 请以管理员身份重新运行 portsight 后重试")
 	}
-	return "提示: 可用 `sudo portsight <子命令> <端口>` 直接重试"
+	return i18n.T("提示: 可用 `sudo portsight <子命令> <端口>` 直接重试")
 }
 
 // RunAsHint 建议以管理员权限重跑具体命令的提示文案（Windows 讲管理员身份，Unix 讲 sudo）。
 func RunAsHint(command string) string {
 	if runtime.GOOS == "windows" {
-		return fmt.Sprintf("提示: 完整信息需要管理员权限，请以管理员身份运行 `%s` 获取", command)
+		return i18n.T("提示: 完整信息需要管理员权限，请以管理员身份运行 `%s` 获取", command)
 	}
-	return fmt.Sprintf("提示: 完整信息需要管理员权限，可运行 `sudo %s` 获取", command)
+	return i18n.T("提示: 完整信息需要管理员权限，可运行 `sudo %s` 获取", command)
 }
 
 // relaunchReadyMarker 提权重启就绪标记文件路径（按旧实例 pid 区分）。
@@ -130,10 +131,10 @@ func ExecuteJob(jobPath, resultPath string) error {
 	job, err := readJob(jobPath)
 	if err != nil {
 		if resultPath == "" {
-			return fmt.Errorf("读取任务失败: %v", err)
+			return fmt.Errorf(i18n.T("读取任务失败: %v"), err)
 		}
-		if werr := WriteResultJSON(resultPath, JobResult{Err: "读取任务失败: " + err.Error()}); werr != nil {
-			return fmt.Errorf("读取任务失败: %v（写结果也失败: %v）", err, werr)
+		if werr := WriteResultJSON(resultPath, JobResult{Err: i18n.T("读取任务失败: %v", err)}); werr != nil {
+			return fmt.Errorf(i18n.T("读取任务失败: %v（写结果也失败: %v）"), err, werr)
 		}
 		return nil // 失败原因已写进结果文件，父进程会展示给用户
 	}
@@ -142,14 +143,14 @@ func ExecuteJob(jobPath, resultPath string) error {
 	}
 	result := runJobSafe(job)
 	if werr := WriteResultJSON(resultPath, result); werr != nil {
-		return fmt.Errorf("写出结果失败: %v", werr)
+		return fmt.Errorf(i18n.T("写出结果失败: %v"), werr)
 	}
 	// 结果文件由 root 子进程创建（0600）：改属主给原进程，原进程才能读回。
 	// 不走「预创建 + root 覆写」——树莓派真机验证 root 覆写用户属主文件会被
 	// 安全机制拒绝（EACCES），而自行创建新文件始终可行
 	if runtime.GOOS != "windows" && job.CallerUID > 0 {
 		if cerr := os.Chown(resultPath, job.CallerUID, job.CallerGID); cerr != nil {
-			return fmt.Errorf("修正结果文件属主失败: %v", cerr)
+			return fmt.Errorf(i18n.T("修正结果文件属主失败: %v"), cerr)
 		}
 	}
 	return nil
@@ -203,7 +204,7 @@ func validateKillTargets(targets []JobTarget, occupants map[uint16][]core.Proces
 			// 端口占用已变化（进程退出 / 换了属主 / PID 复用）：宁可不杀。
 			skipped = append(skipped, core.TerminateResult{
 				PID: tg.PID, Port: tg.Port, ProcessName: name, Skipped: true,
-				Note: "进程已退出或端口占用已变化",
+				Note: i18n.T("进程已退出或端口占用已变化"),
 			})
 			continue
 		}
@@ -222,7 +223,7 @@ func readJob(path string) (Job, error) {
 		return Job{}, err
 	}
 	if job.ResultPath == "" {
-		return Job{}, errors.New("任务缺少结果路径")
+		return Job{}, errors.New(i18n.T("任务缺少结果路径"))
 	}
 	return job, nil
 }

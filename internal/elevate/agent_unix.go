@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"portsight/internal/core"
+	"portsight/internal/i18n"
 )
 
 const (
@@ -47,7 +48,7 @@ func agentSocketPath(ppid int) string {
 // 父进程退出或空闲 10 分钟即清理退出。已有活代理占住 socket 时静默退出。
 func runAgentUnix(args []string) error {
 	if len(args) < 4 {
-		return errors.New("代理参数不足")
+		return errors.New(i18n.T("代理参数不足"))
 	}
 	sockPath := args[0]
 	ppid, _ := strconv.Atoi(args[1])
@@ -123,10 +124,10 @@ func launchAgentUnix() error {
 		}
 		cmd = launch
 	default:
-		return fmt.Errorf("平台 %s 暂不支持提权", runtime.GOOS)
+		return fmt.Errorf(i18n.T("平台 %s 暂不支持提权"), runtime.GOOS)
 	}
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("提权代理启动失败: %v", err)
+		return fmt.Errorf(i18n.T("提权代理启动失败: %v"), err)
 	}
 	// sudo/pkexec/osascript 认证成功后常驻等待代理；它们退出 = 授权取消/失败
 	waitCh := make(chan error, 1)
@@ -139,9 +140,9 @@ func launchAgentUnix() error {
 		select {
 		case werr := <-waitCh:
 			_ = werr
-			return errors.New("提权代理未启动（授权可能已取消）")
+			return errors.New(i18n.T("提权代理未启动（授权可能已取消）"))
 		case <-deadline:
-			return errors.New("等待提权代理上线超时（90 秒）")
+			return errors.New(i18n.T("等待提权代理上线超时（90 秒）"))
 		case <-tick.C:
 			if c, err := agentDialUnix(os.Getpid())(); err == nil {
 				c.Close()
@@ -161,7 +162,7 @@ func linuxElevateCommand(argv []string) (*exec.Cmd, error) {
 	if p, err := exec.LookPath("pkexec"); err == nil {
 		return exec.Command(p, argv...), nil
 	}
-	return nil, errors.New("需要管理员权限：请安装 pkexec，或在终端执行 `sudo portsight <子命令> <端口>` 后重试")
+	return nil, errors.New(i18n.T("需要管理员权限：请安装 pkexec，或在终端执行 `sudo portsight <子命令> <端口>` 后重试"))
 }
 
 // withAgentUnix 代理优先的一次提权任务执行：
@@ -258,7 +259,7 @@ func relaunchElevatedUnix() error {
 	}
 	setsid, serr := exec.LookPath("setsid")
 	if serr != nil {
-		return fmt.Errorf("提权需要 setsid(util-linux): %v", serr)
+		return fmt.Errorf(i18n.T("提权需要 setsid(util-linux): %v"), serr)
 	}
 	envArgs := append([]string{setsid, "/usr/bin/env"},
 		append(sessionEnvArgs(), exe, "--elevated-relaunch")...)
@@ -275,10 +276,10 @@ func relaunchElevatedUnix() error {
 		}
 		cmd = exec.Command("pkexec", envArgs...)
 	} else {
-		return errors.New("提权需要管理员权限：请在终端执行 `sudo portsight` 启动 GUI")
+		return errors.New(i18n.T("提权需要管理员权限：请在终端执行 `sudo portsight` 启动 GUI"))
 	}
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("提权启动失败: %v", err)
+		return fmt.Errorf(i18n.T("提权启动失败: %v"), err)
 	}
 	// 诊断落盘（/tmp/portsight-relaunch-<pid>.log）：GUI 进程没有终端可见
 	// stderr，pkexec/setsid/env/管理员实例的输出与错误写到这里，失败时可查
@@ -305,13 +306,13 @@ func relaunchElevatedUnix() error {
 		case werr := <-waitCh:
 			excerpt := logTail(logPath, 200)
 			if excerpt == "" {
-				return fmt.Errorf("提权启动未完成: %v", werr)
+				return fmt.Errorf(i18n.T("提权启动未完成: %v"), werr)
 			}
-			return fmt.Errorf("提权启动未完成: %v（日志尾部: %s）", werr, excerpt)
+			return fmt.Errorf(i18n.T("提权启动未完成: %v（日志尾部: %s）"), werr, excerpt)
 		default:
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("等待管理员实例上线超时（120 秒）。认证框未出现或已取消；诊断日志: %s", logPath)
+			return fmt.Errorf(i18n.T("等待管理员实例上线超时（120 秒）。认证框未出现或已取消；诊断日志: %s"), logPath)
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
@@ -386,7 +387,7 @@ func runElevatedJobUnix(job Job) (JobResult, error) {
 		}
 		cmd = launch
 	default:
-		return JobResult{}, fmt.Errorf("平台 %s 暂不支持提权", runtime.GOOS)
+		return JobResult{}, fmt.Errorf(i18n.T("平台 %s 暂不支持提权"), runtime.GOOS)
 	}
 
 	out, err := cmd.CombinedOutput()
@@ -397,30 +398,30 @@ func runElevatedJobUnix(job Job) (JobResult, error) {
 	}
 	if err != nil {
 		if strings.Contains(msg, "cancel") || strings.Contains(msg, "dismiss") {
-			return JobResult{}, errors.New("已取消授权")
+			return JobResult{}, errors.New(i18n.T("已取消授权"))
 		}
 		if hint := polkitAgentHint(msg); hint != "" {
 			return JobResult{}, errors.New(hint)
 		}
-		return JobResult{}, fmt.Errorf("提权执行失败: %s", excerpt)
+		return JobResult{}, fmt.Errorf(i18n.T("提权执行失败: %s"), excerpt)
 	}
 
 	resultData, err := os.ReadFile(resultPath)
 	if err != nil {
-		return JobResult{}, fmt.Errorf("读取提权结果失败: %w", err)
+		return JobResult{}, fmt.Errorf(i18n.T("读取提权结果失败: %w"), err)
 	}
 	// 空结果 = 提权副本跑完但没写出任何内容：给出可诊断信息而非裸 JSON 错，
 	// 并附上副本输出便于真机定位（树莓派「unexpected end of JSON input」即此形态）
 	if len(strings.TrimSpace(string(resultData))) == 0 {
 		if excerpt != "" {
-			return JobResult{}, fmt.Errorf("提权副本没有回传结果（副本输出: %s）", excerpt)
+			return JobResult{}, fmt.Errorf(i18n.T("提权副本没有回传结果（副本输出: %s）"), excerpt)
 		}
-		return JobResult{}, errors.New("提权副本没有回传结果（任务已授权执行但结果文件为空）；请重试")
+		return JobResult{}, errors.New(i18n.T("提权副本没有回传结果（任务已授权执行但结果文件为空）；请重试"))
 	}
 	os.Remove(resultPath)
 	var result JobResult
 	if err := json.Unmarshal(resultData, &result); err != nil {
-		return JobResult{}, fmt.Errorf("解析提权结果失败: %w", err)
+		return JobResult{}, fmt.Errorf(i18n.T("解析提权结果失败: %w"), err)
 	}
 	return result, nil
 }
@@ -436,8 +437,8 @@ var sudoProbe = func() bool {
 func polkitAgentHint(msg string) string {
 	for _, m := range []string{"textual authentication agent", "no such devices or address", "/dev/tty"} {
 		if strings.Contains(msg, m) {
-			return "桌面会话缺少 polkit 认证代理，pkexec 无法弹出授权框；" +
-				"可安装并启用认证代理（树莓派 OS: sudo apt install lxpolkit），或在终端用 sudo 重试"
+			return i18n.T("桌面会话缺少 polkit 认证代理，pkexec 无法弹出授权框；" +
+				"可安装并启用认证代理（树莓派 OS: sudo apt install lxpolkit），或在终端用 sudo 重试")
 		}
 	}
 	return ""

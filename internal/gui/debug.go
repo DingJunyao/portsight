@@ -24,6 +24,7 @@ func DebugWindowStyle(version, style string) *guilib.Window {
 	return guilib.NewWindow(guilib.WindowCfg{
 		State:             s,
 		Title:             "portsight " + version,
+		IconPNG:           appIconPNG,
 		Width:             980,
 		Height:            620,
 		EnableTextHinting: true,
@@ -35,8 +36,8 @@ func DebugWindowStyle(version, style string) *guilib.Window {
 
 func fakeUIState() *uiState {
 	return &uiState{
-		scope:    scopeLabels[0],
-		interval: intervalLabels[0],
+		scope:    scopeLabels()[0],
+		interval: intervalLabels()[0],
 		all: []core.Occupancy{
 			// 需提权条目：冒烟里驱动「提权查看全部信息」按钮与行内标记
 			{Port: 138, Protocol: core.UDP, PID: 4, ProcessName: "?", User: "?", Addr: "172.28.128.1", NeedsElevation: true},
@@ -59,7 +60,11 @@ func fakeUIState() *uiState {
 			ParentPID:  1960,
 			ParentName: "bash.exe",
 		},
-		report: []string{"PID 22152 (java.exe) 已结束 [强杀]", "端口 8080 已释放"},
+		// 报告行经内核渲染（与语言同步），强杀 + 端口已释放的典型形态
+		report: core.ReportLines(core.TerminateReport{
+			Results: []core.TerminateResult{{PID: 22152, ProcessName: "java.exe", Port: 8080, Killed: true}},
+			Recheck: []core.PortRecheck{{Port: 8080, Released: true}},
+		}),
 	}
 }
 

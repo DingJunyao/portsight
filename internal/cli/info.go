@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -8,6 +9,7 @@ import (
 
 	"portsight/internal/core"
 	"portsight/internal/elevate"
+	"portsight/internal/i18n"
 
 	"golang.org/x/term"
 )
@@ -39,12 +41,12 @@ func parseInfoArgs(args []string) (ports []uint16, jsonOut bool, err error) {
 		}
 		n, perr := strconv.ParseUint(a, 10, 16)
 		if perr != nil || n == 0 {
-			return nil, false, fmt.Errorf("无效参数 %q（应为端口 1-65535）", a)
+			return nil, false, errors.New(i18n.T("无效参数 %q（应为端口 1-65535）", a))
 		}
 		ports = append(ports, uint16(n))
 	}
 	if len(ports) == 0 {
-		return nil, false, fmt.Errorf("需要端口参数，如 portsight info 8080")
+		return nil, false, errors.New(i18n.T("需要端口参数，如 portsight info 8080"))
 	}
 	return ports, jsonOut, nil
 }
@@ -66,7 +68,7 @@ func runInfoWith(d infoDeps, args []string) int {
 			return 1
 		}
 		if len(details) == 0 {
-			fmt.Fprintf(d.out, "端口 %d 无占用\n", p)
+			fmt.Fprintln(d.out, i18n.T("端口 %d 无占用", p))
 			missing++
 			continue
 		}
@@ -126,8 +128,8 @@ func completeRestricted(d infoDeps, all []core.ProcessDetail) []core.ProcessDeta
 	if !d.isTTY || d.in == nil {
 		return all
 	}
-	fmt.Fprintf(d.out, "以下端口的进程信息需要管理员权限获取：%s\n", portList(ports))
-	if !askYes(d.out, d.in, "提权查看完整详情? [y/N] ") {
+	fmt.Fprintf(d.out, "%s\n", i18n.T("以下端口的进程信息需要管理员权限获取：%s", portList(ports)))
+	if !askYes(d.out, d.in, i18n.T("提权查看完整详情? [y/N] ")) {
 		return all // 拒绝：输出已有信息，stderr 会给出 sudo 提示
 	}
 	resolved, err := elevate.RunElevatedDetails(ports)

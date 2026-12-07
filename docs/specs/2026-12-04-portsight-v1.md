@@ -73,6 +73,11 @@ portsight：Go 单二进制，三层结构：
 
 18. CI 矩阵产出三平台（Windows、Linux、macOS）× amd64、arm64 的单文件二进制，无运行时依赖；macOS arm64 附带最小 .app 包（双击启动不经终端）。macOS GUI 仅支持 arm64（go-gui 框架限制），darwin/amd64 产物为 CLI-only、GUI 启动时给出明确指引（2026-12-06 变更）。
 
+### 多语言（2026-12-06 需求变更）
+
+25. 界面与输出支持简体中文、繁体中文、英语三套文案，进程启动时自动跟随系统语言：Windows 读用户 UI 语言（中文按子语言分简繁），Unix 读 `LANGUAGE`/`LC_ALL`/`LC_MESSAGES`/`LANG`；三语之外与读不到的兜底为英语（ADR-0006）。
+26. `PORTSIGHT_LANG` 环境变量（`zh-CN`/`zh-TW`/`en`）显式覆盖系统判定；语言在进程内钉死一次，提权子进程同机同用户自动判定一致。README 提供同样的三语言版本。
+
 ### CLI 下钻（2026-12-04 需求变更：查看时下钻进程信息）
 
 19. `portsight info <端口>` 展示该端口所有占用进程的完整详情：进程名、PID、用户、监听地址、可执行路径、完整命令行、启动时间、父进程（PID + 进程名）；按进程合并展示，同一 PID 的多个监听地址合并为一行；`info --json` 输出同构数据（`addrs` 数组）；端口无占用时明确提示并以退出码 2 结束。
@@ -97,6 +102,7 @@ portsight：Go 单二进制，三层结构：
 | CLI 下钻 | `info <端口>` 详情卡 + `list -v` 宽表 + GUI 详情字段扩充（2026-12-04 变更） | 共识 |
 | GUI 框架 | go-gui（纯 Go、免 cgo、GPU 自绘），替代 ADR-0001 的 Fyne（ADR-0004，2026-12-04 变更） | 共识 |
 | 平台渲染 | Linux arm64 GUI 默认 CPU 渲染（SBC 无 GL 3.3 core），`GOGUI_RENDERER=gl` 可覆盖；macOS GUI 仅 arm64 | 2026-12-06 变更 |
+| 多语言 | 简中原文作键 + 繁中/英语目录，系统语言自动判定，`PORTSIGHT_LANG` 覆盖（ADR-0006，2026-12-06 变更） | 共识 |
 
 规格补充（综合时钉死的小默认，拆票时可调）：
 

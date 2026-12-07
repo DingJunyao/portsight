@@ -15,6 +15,7 @@ import (
 
 	"portsight/internal/core"
 	"portsight/internal/elevate"
+	"portsight/internal/i18n"
 )
 
 // Run opens the main window and blocks until it is closed.
@@ -44,10 +45,11 @@ func Run(version string, relaunchWait bool) int {
 	applyPlatformTheme()
 	app := guilib.NewApp()
 	w := guilib.NewWindow(guilib.WindowCfg{
-		State:  &uiState{scope: scopeLabels[0], interval: intervalLabels[0], splitRatio: 0.6},
-		Title:  "portsight " + version,
-		Width:  980,
-		Height: 620,
+		State:   &uiState{scope: scopeLabels()[0], interval: intervalLabels()[0], splitRatio: 0.6},
+		Title:   "portsight " + version,
+		IconPNG: appIconPNG,
+		Width:   980,
+		Height:  620,
 		// 字形主干对齐像素网格：分数缩放（125%/150%）下文字更实、不发虚
 		EnableTextHinting: true,
 		// X11 任务栏/窗口分组的 WM_CLASS；其余平台由后端忽略
@@ -187,7 +189,7 @@ func mainView(w *guilib.Window) guilib.View {
 	for i, wt := range weights {
 		targets[i] = targetTotal * wt
 	}
-	headers := []string{"端口", "协议", "进程名", "PID", "用户", "监听地址"}
+	headers := []string{i18n.T("端口"), i18n.T("协议"), i18n.T("进程名"), "PID", i18n.T("用户"), i18n.T("监听地址")}
 	data := make([][]string, 0, len(filtered)+1)
 	data = append(data, headers)
 	for _, o := range filtered {
@@ -254,10 +256,10 @@ func mainView(w *guilib.Window) guilib.View {
 	status := statusText(len(all), len(filtered), loading, lerr)
 	// 管理员标识：提权重启后的实例一眼可辨（排查「重启后仍要提权」时是关键证据）
 	if core.CurrentIsAdmin() {
-		status += " · 管理员"
+		status += i18n.T(" · 管理员")
 	}
 	if showElevList {
-		status += " · 部分条目需提权"
+		status += i18n.T(" · 部分条目需提权")
 	}
 	bottomContent := []guilib.View{
 		guilib.Label(status, guilib.TextStyle{}),
@@ -276,7 +278,7 @@ func mainView(w *guilib.Window) guilib.View {
 		case d.PID > 0 && core.RefuseReason(d.PID) != "":
 			bottomContent = append(bottomContent, wrapText(core.RefuseReason(d.PID)))
 		case killing:
-			bottomContent = append(bottomContent, wrapText("正在结束…"))
+			bottomContent = append(bottomContent, wrapText(i18n.T("正在结束…")))
 		default:
 			// PID 0（身份受限条目）也给出按钮：确认后以管理员权限重启识别
 			bottomContent = append(bottomContent, killButton(occ, path, needsElev))
@@ -301,7 +303,7 @@ func mainView(w *guilib.Window) guilib.View {
 				ID:          "portsight-search",
 				Sizing:      guilib.FillFit,
 				Text:        query,
-				Placeholder: "搜索：端口 / 进程名 / PID",
+				Placeholder: i18n.T("搜索：端口 / 进程名 / PID"),
 				Padding:     guilib.PaddingMedium,
 				OnTextChanged: func(text string, ctx guilib.EventCtx) {
 					st := guilib.State[uiState](ctx.Window)
@@ -312,7 +314,7 @@ func mainView(w *guilib.Window) guilib.View {
 			}),
 			guilib.Select(guilib.SelectCfg{
 				ID:       "portsight-scope",
-				Items:    scopeLabels,
+				Items:    scopeLabels(),
 				Selected: []string{scope},
 				MinWidth: 110,
 				Padding:  guilib.PaddingMedium,
@@ -329,7 +331,7 @@ func mainView(w *guilib.Window) guilib.View {
 			}),
 			guilib.Select(guilib.SelectCfg{
 				ID:       "portsight-interval",
-				Items:    intervalLabels,
+				Items:    intervalLabels(),
 				Selected: []string{interval},
 				MinWidth: 110,
 				Padding:  guilib.PaddingMedium,
@@ -351,7 +353,7 @@ func mainView(w *guilib.Window) guilib.View {
 					refreshAsync(ctx.Window)
 				},
 				Content: []guilib.View{
-					guilib.Text(guilib.TextCfg{Text: "刷新"}),
+					guilib.Text(guilib.TextCfg{Text: i18n.T("刷新")}),
 				},
 			}),
 		},
@@ -370,7 +372,7 @@ func mainView(w *guilib.Window) guilib.View {
 // guiName 需提权条目在表格里带标记（故事 11）。
 func guiName(o core.Occupancy) string {
 	if o.NeedsElevation {
-		return o.ProcessName + " [需提权]"
+		return o.ProcessName + " " + i18n.T("[需提权]")
 	}
 	return o.ProcessName
 }
@@ -394,11 +396,11 @@ func pidDisplay(pid int32) string {
 // killButton 结束选中进程的按钮（确认对话框在 confirmKill）；需提权目标走
 // 系统授权框。破坏性动作用 danger 红，三平台主题各自给出系统惯用的错误色。
 func killButton(occ core.Occupancy, path string, needsElev bool) guilib.View {
-	label := "结束该进程"
+	label := i18n.T("结束该进程")
 	if occ.PID <= 0 {
-		label = "提权识别并结束"
+		label = i18n.T("提权识别并结束")
 	} else if needsElev {
-		label = "结束该进程（管理员）"
+		label = i18n.T("结束该进程（管理员）")
 	}
 	return guilib.Button(guilib.ButtonCfg{
 		ID:       "portsight-kill",
@@ -417,12 +419,12 @@ func killButton(occ core.Occupancy, path string, needsElev bool) guilib.View {
 func elevListButton() guilib.View {
 	return guilib.Button(guilib.ButtonCfg{
 		ID:       "portsight-elevate-list",
-		Label:    "提权查看全部信息",
+		Label:    i18n.T("提权查看全部信息"),
 		Variant:  guilib.ButtonSecondary,
 		Padding:  guilib.PaddingMedium,
 		MinWidth: 150,
 		OnClick: func(ctx guilib.EventCtx) {
-			confirmRelaunch(ctx.Window, "当前权限无法读取部分进程的名称与用户。")
+			confirmRelaunch(ctx.Window, i18n.T("当前权限无法读取部分进程的名称与用户。"))
 		},
 	})
 }
@@ -542,21 +544,21 @@ func detailCard(w *guilib.Window) guilib.View {
 
 	switch {
 	case busy:
-		addText("状态", "d-busy", "加载详情中…")
+		addText(i18n.T("状态"), "d-busy", i18n.T("加载详情中…"))
 	case derr != nil:
-		addText("错误", "d-err", "详情加载失败: "+derr.Error())
+		addText(i18n.T("错误"), "d-err", i18n.T("详情加载失败: %v", derr))
 	case d == nil:
-		addText("状态", "d-none", "无详情（进程可能已退出）")
+		addText(i18n.T("状态"), "d-none", i18n.T("无详情（进程可能已退出）"))
 	default:
-		addText("端口", "d-port", strconv.Itoa(int(d.Port)))
-		addText("进程名", "d-name", d.ProcessName)
+		addText(i18n.T("端口"), "d-port", strconv.Itoa(int(d.Port)))
+		addText(i18n.T("进程名"), "d-name", d.ProcessName)
 		addText("PID", "d-pid", strconv.Itoa(int(d.PID)))
-		addText("用户", "d-user", d.User)
-		addText("监听地址", "d-addr", strings.Join(d.Addrs, "  "))
-		addText("路径", "d-exe", d.Exe)
-		addText("命令行", "d-cmd", d.Cmdline)
-		addText("启动时间", "d-time", core.FormatTime(d.StartTime))
-		addText("父进程", "d-parent", parentText(d))
+		addText(i18n.T("用户"), "d-user", d.User)
+		addText(i18n.T("监听地址"), "d-addr", strings.Join(d.Addrs, "  "))
+		addText(i18n.T("路径"), "d-exe", d.Exe)
+		addText(i18n.T("命令行"), "d-cmd", d.Cmdline)
+		addText(i18n.T("启动时间"), "d-time", core.FormatTime(d.StartTime))
+		addText(i18n.T("父进程"), "d-parent", parentText(d))
 		// 需提权条目：标记 + 以管理员权限重启查看完整详情（故事 11/12/23）
 		if d.Occupancy.NeedsElevation {
 			rows = append(rows, guilib.Row(guilib.ContainerCfg{
@@ -565,7 +567,7 @@ func detailCard(w *guilib.Window) guilib.View {
 				Spacing: guilib.SpacingMedium,
 				Content: []guilib.View{
 					guilib.Text(guilib.TextCfg{
-						Text:      "权限",
+						Text:      i18n.T("权限"),
 						TextStyle: guilib.CurrentTheme().TextStyleTitleSmall,
 						MinWidth:  104,
 					}),
@@ -574,19 +576,19 @@ func detailCard(w *guilib.Window) guilib.View {
 						Spacing: guilib.SpacingSmall,
 						Content: []guilib.View{
 							guilib.Badge(guilib.BadgeCfg{
-								Label:     "需提权",
+								Label:     i18n.T("需提权"),
 								Variant:   guilib.BadgeWarning,
 								TextStyle: guilib.CurrentTheme().TextStyleDef,
 								Padding:   guilib.NoPadding,
 							}),
 							guilib.Button(guilib.ButtonCfg{
 								ID:       "portsight-elevate-details",
-								Label:    "提权查看完整详情",
+								Label:    i18n.T("提权查看完整详情"),
 								Variant:  guilib.ButtonSecondary,
 								Padding:  guilib.PaddingSmall,
 								MinWidth: 150,
 								OnClick: func(ctx guilib.EventCtx) {
-									confirmRelaunch(ctx.Window, "当前权限无法读取该进程的完整信息（路径/命令行等）。")
+									confirmRelaunch(ctx.Window, i18n.T("当前权限无法读取该进程的完整信息（路径/命令行等）。"))
 								},
 							}),
 						},
@@ -621,10 +623,10 @@ func parentText(d *core.ProcessDetail) string {
 func confirmKill(w *guilib.Window, occ core.Occupancy, path string, needsElev bool) {
 	if needsElev {
 		if occ.PID <= 0 {
-			confirmRelaunch(w, "端口 "+strconv.Itoa(int(occ.Port))+" 的占用进程身份需要管理员权限识别。")
+			confirmRelaunch(w, i18n.T("端口 %d 的占用进程身份需要管理员权限识别。", occ.Port))
 			return
 		}
-		confirmRelaunch(w, "结束该进程需要管理员权限，重启后重新选择并结束即可。")
+		confirmRelaunch(w, i18n.T("结束该进程需要管理员权限，重启后重新选择并结束即可。"))
 		return
 	}
 	showKillDialog(w, occ, path)
@@ -635,7 +637,7 @@ func showKillDialog(w *guilib.Window, occ core.Occupancy, path string) {
 	w.Dialog(guilib.DialogCfg{
 		ID:         "confirm-kill",
 		DialogType: guilib.DialogCustom,
-		Title:      "确认结束进程",
+		Title:      i18n.T("确认结束进程"),
 		// WithPadding(false) 之后对话框需显式内边距，否则内容贴边
 		Padding:  guilib.PaddingLarge,
 		MinWidth: guilib.Some(float32(380)),
@@ -657,7 +659,7 @@ func showKillDialog(w *guilib.Window, occ core.Occupancy, path string) {
 				Content: []guilib.View{
 					guilib.Button(guilib.ButtonCfg{
 						ID:         "confirm-kill-cancel",
-						Label:      "取消",
+						Label:      i18n.T("取消"),
 						Variant:    guilib.ButtonSecondary,
 						Padding:    guilib.PaddingMedium,
 						MinWidth:   88,
@@ -669,7 +671,7 @@ func showKillDialog(w *guilib.Window, occ core.Occupancy, path string) {
 					}),
 					guilib.Button(guilib.ButtonCfg{
 						ID:       "confirm-kill-yes",
-						Label:    "确认结束",
+						Label:    i18n.T("确认结束"),
 						Variant:  guilib.ButtonDanger,
 						Padding:  guilib.PaddingMedium,
 						MinWidth: 96,
@@ -698,13 +700,13 @@ func confirmRelaunch(w *guilib.Window, reason string) {
 	w.Dialog(guilib.DialogCfg{
 		ID:         "relaunch-elevated",
 		DialogType: guilib.DialogCustom,
-		Title:      "需要管理员权限",
+		Title:      i18n.T("需要管理员权限"),
 		Padding:    guilib.PaddingLarge,
 		MinWidth:   guilib.Some(float32(380)),
 		CustomView: func(w *guilib.Window) guilib.View {
 			lines := []string{
 				reason,
-				"将以管理员权限重新启动 portsight，当前窗口将关闭；重启后重新选择目标即可。",
+				i18n.T("将以管理员权限重新启动 portsight，当前窗口将关闭；重启后重新选择目标即可。"),
 			}
 			body := make([]guilib.View, 0, len(lines)+1)
 			for _, l := range lines {
@@ -717,7 +719,7 @@ func confirmRelaunch(w *guilib.Window, reason string) {
 				Content: []guilib.View{
 					guilib.Button(guilib.ButtonCfg{
 						ID:         "relaunch-cancel",
-						Label:      "取消",
+						Label:      i18n.T("取消"),
 						Variant:    guilib.ButtonSecondary,
 						Padding:    guilib.PaddingMedium,
 						MinWidth:   88,
@@ -729,7 +731,7 @@ func confirmRelaunch(w *guilib.Window, reason string) {
 					}),
 					guilib.Button(guilib.ButtonCfg{
 						ID:       "relaunch-yes",
-						Label:    "以管理员重启",
+						Label:    i18n.T("以管理员重启"),
 						Variant:  guilib.ButtonPrimary,
 						Padding:  guilib.PaddingMedium,
 						MinWidth: 110,
@@ -741,7 +743,7 @@ func confirmRelaunch(w *guilib.Window, reason string) {
 								if err := elevate.RelaunchElevated(); err != nil {
 									s := guilib.State[uiState](w)
 									s.mu.Lock()
-									s.report = []string{"提权失败: " + err.Error()}
+									s.report = []string{i18n.T("提权失败: %v", err)}
 									s.mu.Unlock()
 									w.InvalidateLayout()
 									return
