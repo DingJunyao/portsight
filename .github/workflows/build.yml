@@ -109,6 +109,8 @@ jobs:
       - name: Smoke (list / kill / 复查)
         if: matrix.native
         shell: bash
+        env:
+          PORTSIGHT_LANG: zh-CN
         run: |
           set -e
           BIN="dist/${{ matrix.out }}"

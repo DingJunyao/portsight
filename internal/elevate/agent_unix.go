@@ -435,7 +435,7 @@ var sudoProbe = func() bool {
 // 桌面会话没有 polkit 认证代理（树莓派 OS Wayland/轻量桌面常见）时，pkexec 回退到
 // 文字认证代理，而 GUI 进程没有控制终端，/dev/tty 打不开即失败。
 func polkitAgentHint(msg string) string {
-	for _, m := range []string{"textual authentication agent", "no such devices or address", "/dev/tty"} {
+	for _, m := range []string{"textual authentication agent", "error opening current controlling terminal", "no such devices or address", "/dev/tty"} {
 		if strings.Contains(msg, m) {
 			return i18n.T("桌面会话缺少 polkit 认证代理，pkexec 无法弹出授权框；" +
 				"可安装并启用认证代理（树莓派 OS: sudo apt install lxpolkit），或在终端用 sudo 重试")
